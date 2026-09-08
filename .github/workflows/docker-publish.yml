@@ -1,8 +1,16 @@
 name: Docker Build and Publish
 
+run-name: Build ${{ inputs.artifact_name }}
+
 on:
   workflow_dispatch:
     inputs:
+
+      artifact_name:
+        description: 'Artifact name'
+        required: true
+        type: string
+        default: 'thales'
 
       artifact:
         description: 'Maven artifact (groupId:artifactId:version)'
@@ -17,6 +25,7 @@ on:
         default: 'https://github.com/saintpaulrosario/thales'
 
 jobs:
+
   build:
     runs-on: ubuntu-latest
 
@@ -25,8 +34,10 @@ jobs:
       packages: write
 
     env:
+      ARTIFACT_NAME: ${{ inputs.artifact_name }}
       ARTIFACT: ${{ inputs.artifact }}
       SOURCE_REPOSITORY: ${{ inputs.source_repo }}
+
       REGISTRY: ghcr.io
       REGISTRY_OWNER: saintpaulrosario
 
@@ -52,6 +63,10 @@ jobs:
       # ---------------------------------------------------------
       - name: Show inputs
         run: |
+          echo "Artifact name:"
+          echo "$ARTIFACT_NAME"
+
+          echo
           echo "Maven artifact:"
           echo "$ARTIFACT"
 
@@ -98,7 +113,7 @@ jobs:
             > "$GITHUB_WORKSPACE/settings.xml"
 
       # ---------------------------------------------------------
-      # Download Maven JAR
+      # Download published Maven JAR
       # ---------------------------------------------------------
       - name: Download published JAR
         env:
@@ -134,7 +149,7 @@ jobs:
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
       # ---------------------------------------------------------
-      # Verify build files and image information
+      # Verify files
       # ---------------------------------------------------------
       - name: Verify build files
         run: |
@@ -170,7 +185,7 @@ jobs:
           echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}"
 
           echo
-          echo "Docker version tag:"
+          echo "Docker image version:"
           echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"
 
       # ---------------------------------------------------------
