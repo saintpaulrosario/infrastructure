@@ -5,9 +5,15 @@ variable "namespace" {
   sensitive = false
 }
 
-variable "ghcr_token" {
-  description = "ghcr_token"
-  type = string
-  default = "ghcr_token"
-  sensitive = false
+variable "ghcr_username" {
+  type      = string
+  default = "saintpaulrosario"
+  sensitive = true
 }
+
+# variable "ghcr_secret" {
+#   type        = string
+#   default     = ""
+#   sensitive   = true
+#   description = "Variable for the GHCR secret"
+# }

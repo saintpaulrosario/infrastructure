@@ -1,6 +1,6 @@
-resource "kubernetes_secret" "ghcr" {
+resource "kubernetes_secret" "ghcr_secret" {
   metadata {
-    name = var.ghcr_token
+    name = "ghcr-secret"
     namespace = var.namespace
   }
   type = "kubernetes.io/dockerconfigjson"
@@ -8,9 +8,26 @@ resource "kubernetes_secret" "ghcr" {
     ".dockerconfigjson" = jsonencode({
       "auths" = {
         "https://ghcr.io" = {
-          "auth" :  base64encode("moriatu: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")
+          "auth" :  base64encode(
+            "${var.ghcr_username}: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"
+          )
         }
       }
     })
   }
 }
+
+
+# resource "kubernetes_secret" "ghcr_token" {
+#   metadata {
+#     name      = "ghcr-token"
+#     namespace = "default"
+#   }
+#
+#   type = "Opaque"
+#
+#   data = {
+#     username = "saintpaulrosario"
+#     token    = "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"
+#   }
+# }

@@ -1,24 +1,24 @@
-variable "thales" {
+variable "application" {
   description = "name of application"
   type = string
   default = "thales"
-  sensitive = true
+  sensitive = false
 }
 
-variable "selassie_image" {
+variable "image" {
   description = "name of application"
   type = string
-  default = "ghcr.io/marielsoftwares/selassie:0.0.1-snapshot"
-  sensitive = true
+  default = "ghcr.io/saintpaulrosario/thales:0.0.1-snapshot"
+  sensitive = false
 }
 
 # Deployment of the app
-resource "kubernetes_deployment" "selassie" {
+resource "kubernetes_deployment" "deployment" {
   metadata {
-    name      = var.thales
+    name      = var.application
     namespace = var.namespace
     labels = {
-      app = var.thales
+      app = var.application
     }
   }
 
@@ -27,25 +27,25 @@ resource "kubernetes_deployment" "selassie" {
 
     selector {
       match_labels = {
-        app = var.thales
+        app = var.application
       }
     }
 
     template {
       metadata {
         labels = {
-          app = var.thales
+          app = var.application
         }
       }
 
       spec {
         image_pull_secrets {
-          name = kubernetes_secret.ghcr.metadata[0].name
+          name = kubernetes_secret.ghcr_secret.metadata[0].name
         }
 
         container {
-          name  = var.thales
-          image =  var.selassie_image
+          name  = var.application
+          image =  var.image
 
           port {
             container_port = 8080
@@ -54,33 +54,10 @@ resource "kubernetes_deployment" "selassie" {
           image_pull_policy = "Always"
           env {
             name  = "SPRING_PROFILES_ACTIVE"
-            value = "dev"
+            value = "epsilon"
           }
         }
       }
     }
-  }
-
-  // depends_on = [kubernetes_deployment.maria]
-}
-
-# Service to expose the app internally
-resource "kubernetes_service" "name" {
-  metadata {
-    name      = var.thales
-    namespace = var.namespace
-  }
-
-  spec {
-    selector = {
-      app = var.thales
-    }
-
-    port {
-      port        = 80
-      target_port = 8080
-    }
-
-    type = "ClusterIP"
   }
 }
