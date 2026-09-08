@@ -3,11 +3,18 @@ name: Docker Build and Publish
 on:
   workflow_dispatch:
     inputs:
+
       artifact:
         description: 'Maven artifact (groupId:artifactId:version)'
         required: true
         type: string
-        default: 'com.saint:common:0.0.1'
+        default: 'com.saint:thales:0.0.1-SNAPSHOT'
+
+      source_repo:
+        description: 'Source GitHub repository'
+        required: true
+        type: string
+        default: 'https://github.com/saintpaulrosario/thales'
 
 jobs:
   build:
@@ -19,36 +26,70 @@ jobs:
 
     env:
       ARTIFACT: ${{ inputs.artifact }}
+      SOURCE_REPOSITORY: ${{ inputs.source_repo }}
       REGISTRY: ghcr.io
-      IMAGE_NAME: ${{ github.repository }}
+      REGISTRY_OWNER: saintpaulrosario
 
     steps:
 
-      # --------------------------------------------------
-      # Checkout repository
-      # --------------------------------------------------
+      # ---------------------------------------------------------
+      # Checkout infrastructure repository
+      # ---------------------------------------------------------
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      # --------------------------------------------------
-      # Set up Java
-      # --------------------------------------------------
+      # ---------------------------------------------------------
+      # Setup Java
+      # ---------------------------------------------------------
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
 
-      # --------------------------------------------------
-      # Show artifact
-      # --------------------------------------------------
-      - name: Show artifact
+      # ---------------------------------------------------------
+      # Show inputs
+      # ---------------------------------------------------------
+      - name: Show inputs
         run: |
-          echo "ARTIFACT = [$ARTIFACT]"
+          echo "Maven artifact:"
+          echo "$ARTIFACT"
 
-      # --------------------------------------------------
+          echo
+          echo "Source repository:"
+          echo "$SOURCE_REPOSITORY"
+
+      # ---------------------------------------------------------
+      # Extract artifact ID and version
+      #
+      # com.saint:thales:0.0.1-SNAPSHOT
+      #           ^^^^^  ^^^^^^^^^^^^^^^
+      #           ID       version
+      # ---------------------------------------------------------
+      - name: Set Docker image information
+        run: |
+          ARTIFACT_ID=$(echo "$ARTIFACT" | cut -d: -f2)
+          VERSION=$(echo "$ARTIFACT" | cut -d: -f3)
+
+          if [ -z "$ARTIFACT_ID" ]; then
+            echo "ERROR: Could not determine artifact ID"
+            exit 1
+          fi
+
+          if [ -z "$VERSION" ]; then
+            echo "ERROR: Could not determine artifact version"
+            exit 1
+          fi
+
+          echo "ARTIFACT_ID=$ARTIFACT_ID"
+          echo "VERSION=$VERSION"
+
+          echo "IMAGE_NAME=$ARTIFACT_ID" >> "$GITHUB_ENV"
+          echo "IMAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      # ---------------------------------------------------------
       # Create Maven settings.xml
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       - name: Create Maven settings.xml
         env:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
@@ -56,9 +97,9 @@ jobs:
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
-      # --------------------------------------------------
-      # Download already-published JAR
-      # --------------------------------------------------
+      # ---------------------------------------------------------
+      # Download Maven JAR
+      # ---------------------------------------------------------
       - name: Download published JAR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -69,9 +110,9 @@ jobs:
             -DoutputDirectory="$GITHUB_WORKSPACE" \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       # Find downloaded JAR
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       - name: Set JAR filename
         run: |
           JAR=$(find "$GITHUB_WORKSPACE" \
@@ -87,14 +128,15 @@ jobs:
 
           JAR_NAME=$(basename "$JAR")
 
-          echo "Downloaded JAR: $JAR_NAME"
+          echo "Downloaded JAR:"
+          echo "$JAR_NAME"
 
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
-      # --------------------------------------------------
-      # Verify files
-      # --------------------------------------------------
-      - name: Verify Docker build files
+      # ---------------------------------------------------------
+      # Verify build files and image information
+      # ---------------------------------------------------------
+      - name: Verify build files
         run: |
           echo "Working directory:"
           pwd
@@ -108,12 +150,32 @@ jobs:
           ls -lh "$JAR_FILE"
 
           echo
-          echo "JAR_FILE:"
-          echo "$JAR_FILE"
+          echo "Artifact:"
+          echo "$ARTIFACT"
 
-      # --------------------------------------------------
+          echo
+          echo "Artifact ID:"
+          echo "$IMAGE_NAME"
+
+          echo
+          echo "Version:"
+          echo "$IMAGE_VERSION"
+
+          echo
+          echo "Source repository:"
+          echo "$SOURCE_REPOSITORY"
+
+          echo
+          echo "Docker image:"
+          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}"
+
+          echo
+          echo "Docker version tag:"
+          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"
+
+      # ---------------------------------------------------------
       # Login to GitHub Container Registry
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -121,9 +183,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       # Build and push Docker image
-      # --------------------------------------------------
+      # ---------------------------------------------------------
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
@@ -133,16 +195,20 @@ jobs:
 
           build-args: |
             JAR_FILE=${{ env.JAR_FILE }}
+            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
 
           tags: |
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
-            ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.run_number }}
+            ${{ env.REGISTRY }}/${{ env.REGISTRY_OWNER }}/${{ env.IMAGE_NAME }}:latest
+            ${{ env.REGISTRY }}/${{ env.REGISTRY_OWNER }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_VERSION }}
 
-      # --------------------------------------------------
-      # Display published images
-      # --------------------------------------------------
+      # ---------------------------------------------------------
+      # Show published images
+      # ---------------------------------------------------------
       - name: Show published images
         run: |
           echo "Docker images published:"
-          echo "${REGISTRY}/${IMAGE_NAME}:latest"
-          echo "${REGISTRY}/${IMAGE_NAME}:${{ github.run_number }}"
+          echo
+
+          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:latest"
+
+          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"
