@@ -8,12 +8,13 @@ on:
         required: true
         type: string
         default: 'com.saint:common:0.0.1'
+
 jobs:
   build:
     runs-on: ubuntu-latest
 
     env:
-      ARTIFACT: {{github.artifact}}
+      ARTIFACT: ${{ inputs.artifact }}
 
     permissions:
       contents: read
