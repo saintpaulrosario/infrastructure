@@ -57,7 +57,7 @@ jobs:
             > "$GITHUB_WORKSPACE/settings.xml"
 
       # --------------------------------------------------
-      # Download already-published Maven JAR
+      # Download already-published JAR
       # --------------------------------------------------
       - name: Download published JAR
         env:
@@ -70,9 +70,9 @@ jobs:
             -s "$GITHUB_WORKSPACE/settings.xml"
 
       # --------------------------------------------------
-      # Rename downloaded JAR to app.jar
+      # Find downloaded JAR
       # --------------------------------------------------
-      - name: Rename JAR
+      - name: Set JAR filename
         run: |
           JAR=$(find "$GITHUB_WORKSPACE" \
             -maxdepth 1 \
@@ -85,16 +85,14 @@ jobs:
             exit 1
           fi
 
-          echo "Downloaded JAR:"
-          echo "$JAR"
+          JAR_NAME=$(basename "$JAR")
 
-          mv "$JAR" "$GITHUB_WORKSPACE/app.jar"
+          echo "Downloaded JAR: $JAR_NAME"
 
-          echo "Final JAR:"
-          ls -lh "$GITHUB_WORKSPACE/app.jar"
+          echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
       # --------------------------------------------------
-      # Verify Docker build files
+      # Verify files
       # --------------------------------------------------
       - name: Verify Docker build files
         run: |
@@ -107,7 +105,11 @@ jobs:
 
           echo
           echo "JAR:"
-          ls -lh app.jar
+          ls -lh "$JAR_FILE"
+
+          echo
+          echo "JAR_FILE:"
+          echo "$JAR_FILE"
 
       # --------------------------------------------------
       # Login to GitHub Container Registry
@@ -128,6 +130,10 @@ jobs:
           context: .
           file: ./Dockerfile
           push: true
+
+          build-args: |
+            JAR_FILE=${{ env.JAR_FILE }}
+
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.run_number }}

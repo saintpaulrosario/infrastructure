@@ -1,10 +1,10 @@
 FROM eclipse-temurin:21-jre
 
+ARG JAR_FILE
+
 WORKDIR /app
 
-# Download/copy the already-published JAR here
-
-COPY app.jar app.jar
+COPY ${JAR_FILE} app.jar
 
 EXPOSE 8080
 
