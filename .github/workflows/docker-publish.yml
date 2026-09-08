@@ -39,6 +39,7 @@ jobs:
           docker build \
             --build-arg ARTIFACT="$ARTIFACT" \
             --secret id=maven_settings,src=settings.xml \
+            --secret id=github_token,env=GITHUB_TOKEN \
             -t my-app .
 
       - name: Publish to GitHub Packages
