@@ -15,7 +15,7 @@ jobs:
 
     permissions:
       contents: read
-      packages: read
+      packages: write
 
     env:
       ARTIFACT: ${{ inputs.artifact }}
@@ -23,12 +23,27 @@ jobs:
       IMAGE_NAME: ${{ github.repository }}
 
     steps:
+
+      # --------------------------------------------------
+      # Checkout repository
+      # Needed because infrastructure/Dockerfile is in repo
+      # --------------------------------------------------
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      # --------------------------------------------------
+      # Java
+      # Needed to run Maven dependency:copy
+      # --------------------------------------------------
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
 
+      # --------------------------------------------------
+      # Create Maven settings.xml
+      # --------------------------------------------------
       - name: Create Maven settings.xml
         env:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
@@ -36,6 +51,9 @@ jobs:
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
+      # --------------------------------------------------
+      # Download the already-published JAR
+      # --------------------------------------------------
       - name: Download published JAR
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -46,6 +64,9 @@ jobs:
             -DoutputDirectory="$GITHUB_WORKSPACE" \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
+      # --------------------------------------------------
+      # Rename downloaded JAR to app.jar
+      # --------------------------------------------------
       - name: Rename JAR
         run: |
           JAR=$(find "$GITHUB_WORKSPACE" \
@@ -59,12 +80,33 @@ jobs:
             exit 1
           fi
 
-          echo "Downloaded: $JAR"
+          echo "Downloaded JAR:"
+          echo "$JAR"
 
           mv "$JAR" "$GITHUB_WORKSPACE/app.jar"
 
+          echo "Final JAR:"
           ls -lh "$GITHUB_WORKSPACE/app.jar"
 
+      # --------------------------------------------------
+      # Verify Dockerfile and JAR
+      # --------------------------------------------------
+      - name: Verify Docker build files
+        run: |
+          echo "Working directory:"
+          pwd
+
+          echo
+          echo "Dockerfile:"
+          ls -lh infrastructure/Dockerfile
+
+          echo
+          echo "JAR:"
+          ls -lh app.jar
+
+      # --------------------------------------------------
+      # Login to GitHub Container Registry
+      # --------------------------------------------------
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -72,17 +114,24 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # --------------------------------------------------
+      # Build and push Docker image
+      # --------------------------------------------------
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
           context: .
+          file: ./infrastructure/Dockerfile
           push: true
           tags: |
             ghcr.io/${{ github.repository }}:latest
             ghcr.io/${{ github.repository }}:${{ github.run_number }}
 
-      - name: Show image
+      # --------------------------------------------------
+      # Display published images
+      # --------------------------------------------------
+      - name: Show published images
         run: |
-          echo "Published:"
+          echo "Docker images published:"
           echo "ghcr.io/${{ github.repository }}:latest"
           echo "ghcr.io/${{ github.repository }}:${{ github.run_number }}"
