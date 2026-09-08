@@ -1,4 +1,4 @@
-name: Maven Package
+name: docker build/publish Package
 
 on:
   workflow_dispatch:
