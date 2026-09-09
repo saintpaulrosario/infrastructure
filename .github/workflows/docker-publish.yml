@@ -56,6 +56,8 @@ jobs:
       # ---------------------------------------------------------
       - name: Checkout infrastructure repository
         uses: actions/checkout@v6
+        with:
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
       # ---------------------------------------------------------
       # Setup Java
