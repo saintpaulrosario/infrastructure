@@ -154,37 +154,107 @@ jobs:
 
           BRANCH="$SOURCE_BRANCH"
 
-          # Convert branch name into a safe package name.
-          #
-          # Example:
-          # feature/foo -> feature-foo
-          # release/v1  -> release-v1
+          # =====================================================
+          # Only add branch to artifact for main/develop
+          # =====================================================
 
-          SAFE_BRANCH=$(echo "$BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
+          case "$BRANCH" in
 
-          PACKAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}-${VERSION}"
+            main)
+              SAFE_BRANCH="main"
+              ;;
+
+            develop)
+              SAFE_BRANCH="develop"
+              ;;
+
+            *)
+              SAFE_BRANCH=""
+              ;;
+
+          esac
+
+          # =====================================================
+          # Create final artifact ID
+          # =====================================================
+
+          if [ -n "$SAFE_BRANCH" ]; then
+            NEW_ARTIFACT_ID="${ARTIFACT_ID}-${SAFE_BRANCH}"
+          else
+            NEW_ARTIFACT_ID="$ARTIFACT_ID"
+          fi
+
+          PACKAGE_NAME="${NEW_ARTIFACT_ID}-${VERSION}"
+
+          # =====================================================
+          # GitHub outputs
+          # =====================================================
 
           echo "group_id=$GROUP_ID" >> "$GITHUB_OUTPUT"
           echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+          echo "new_artifact_id=$NEW_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           echo "safe_branch=$SAFE_BRANCH" >> "$GITHUB_OUTPUT"
           echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+
+          # =====================================================
+          # Display information
+          # =====================================================
 
           echo
           echo "=========================================="
           echo "Maven Package Information"
           echo "=========================================="
 
-          echo "Group ID:    $GROUP_ID"
-          echo "Artifact ID: $ARTIFACT_ID"
-          echo "Branch:      $BRANCH"
-          echo "Safe Branch: $SAFE_BRANCH"
-          echo "Version:     $VERSION"
-          echo "Package:     $PACKAGE_NAME"
+          echo "Group ID:        $GROUP_ID"
+          echo "Original ID:     $ARTIFACT_ID"
+          echo "Branch:          $BRANCH"
+          echo "Maven Artifact:  $NEW_ARTIFACT_ID"
+          echo "Version:         $VERSION"
+          echo "Package:         $PACKAGE_NAME"
 
       # =========================================================
-      # 6. Create Maven settings.xml
+      # 6. Update Maven artifact ID
+      # =========================================================
+
+      - name: Update Maven artifact ID
+        if: steps.maven_info.outputs.new_artifact_id != steps.maven_info.outputs.artifact_id
+        run: |
+
+          ORIGINAL="${{ steps.maven_info.outputs.artifact_id }}"
+          NEW="${{ steps.maven_info.outputs.new_artifact_id }}"
+
+          echo "=========================================="
+          echo "Updating Maven Artifact ID"
+          echo "=========================================="
+
+          echo "Original:"
+          echo "$ORIGINAL"
+
+          echo
+          echo "New:"
+          echo "$NEW"
+
+          # Change the first artifactId in the POM.
+          #
+          # The first artifactId is expected to be the
+          # project's own artifactId, not a dependency artifactId.
+
+          sed -i \
+            "0,/<artifactId>${ORIGINAL}<\/artifactId>/s//<artifactId>${NEW}<\/artifactId>/" \
+            pom.xml
+
+          echo
+          echo "Updated artifact ID:"
+
+          mvn help:evaluate \
+            -Dexpression=project.artifactId \
+            -q \
+            -DforceStdout
+
+      # =========================================================
+      # 7. Create Maven settings.xml
       # =========================================================
 
       - name: Create Maven settings.xml
@@ -196,7 +266,7 @@ jobs:
             > "$GITHUB_WORKSPACE/settings.xml"
 
       # =========================================================
-      # 7. Build Maven application
+      # 8. Build Maven application
       # =========================================================
 
       - name: Build with Maven
@@ -210,7 +280,7 @@ jobs:
             --file pom.xml
 
       # =========================================================
-      # 8. Publish Maven package to GitHub Packages
+      # 9. Publish Maven package
       # =========================================================
 
       - name: Publish to GitHub Packages
@@ -227,7 +297,7 @@ jobs:
             -s "$GITHUB_WORKSPACE/settings.xml"
 
       # =========================================================
-      # 9. Show output in workflow log
+      # 10. Show result in workflow log
       # =========================================================
 
       - name: Show published package
@@ -255,8 +325,12 @@ jobs:
           echo "${{ steps.maven_info.outputs.group_id }}"
 
           echo
-          echo "Artifact ID:"
+          echo "Original Artifact ID:"
           echo "${{ steps.maven_info.outputs.artifact_id }}"
+
+          echo
+          echo "Published Artifact ID:"
+          echo "${{ steps.maven_info.outputs.new_artifact_id }}"
 
           echo
           echo "Version:"
@@ -264,7 +338,7 @@ jobs:
 
           echo
           echo "Maven Coordinate:"
-          echo "${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.artifact_id }}:${{ steps.maven_info.outputs.version }}"
+          echo "${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.new_artifact_id }}:${{ steps.maven_info.outputs.version }}"
 
           echo
           echo "Package Name:"
@@ -276,7 +350,7 @@ jobs:
           echo "=========================================="
 
       # =========================================================
-      # 10. GitHub Actions Job Summary
+      # 11. GitHub Actions Job Summary
       # =========================================================
 
       - name: Create GitHub Actions summary
@@ -299,14 +373,15 @@ jobs:
           | Property | Value |
           |---|---|
           | Group ID | \`${{ steps.maven_info.outputs.group_id }}\` |
-          | Artifact ID | \`${{ steps.maven_info.outputs.artifact_id }}\` |
+          | Original Artifact ID | \`${{ steps.maven_info.outputs.artifact_id }}\` |
+          | Published Artifact ID | \`${{ steps.maven_info.outputs.new_artifact_id }}\` |
           | Version | \`${{ steps.maven_info.outputs.version }}\` |
           | Package Name | \`${{ steps.maven_info.outputs.package_name }}\` |
 
           ## Maven Coordinate
 
           \`\`\`
-          ${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.artifact_id }}:${{ steps.maven_info.outputs.version }}
+          ${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.new_artifact_id }}:${{ steps.maven_info.outputs.version }}
           \`\`\`
 
           ## Status
