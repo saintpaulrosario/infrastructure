@@ -5,11 +5,12 @@ run-name: Build Maven package
 on:
   workflow_dispatch:
     inputs:
+
       source_repo:
-        description: 'Source GitHub repository'
+        description: 'Source GitHub repository (owner/repository)'
         required: true
         type: string
-        default: 'https://github.com/saintpaulrosario/thales'
+        default: 'saintpaulrosario/thales'
 
       source_branch:
         description: 'Source Git branch'
@@ -18,6 +19,7 @@ on:
         default: 'main'
 
 jobs:
+
   build:
 
     runs-on: ubuntu-latest
@@ -27,41 +29,24 @@ jobs:
       packages: write
 
     env:
-      REGISTRY: ghcr.io
-      REGISTRY_OWNER: saintpaulrosario
       SOURCE_REPOSITORY: ${{ inputs.source_repo }}
+      SOURCE_BRANCH: ${{ inputs.source_branch }}
 
     steps:
 
       # =========================================================
-      # 1. Extract owner/repository from the GitHub URL
-      # =========================================================
-
-      - name: Parse source repository
-        id: source
-        run: |
-          REPOSITORY="${SOURCE_REPOSITORY#https://github.com/}"
-          REPOSITORY="${REPOSITORY%.git}"
-
-          echo "repository=$REPOSITORY" >> "$GITHUB_OUTPUT"
-
-          echo "Source repository:"
-          echo "$REPOSITORY"
-
-
-      # =========================================================
-      # 2. Checkout the Maven application repository
+      # 1. Checkout Maven application repository
       # =========================================================
 
       - name: Checkout source repository
         uses: actions/checkout@v6
         with:
-          repository: ${{ steps.source.outputs.repository }}
-          ref: ${{ inputs.source_branch }}
-
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_BRANCH }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
       # =========================================================
-      # 3. Setup Java
+      # 2. Setup Java
       # =========================================================
 
       - name: Set up JDK 21
@@ -69,16 +54,18 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          server-id: github
-          settings-path: ${{ github.workspace }}
-
 
       # =========================================================
-      # 4. Verify that we have the application's POM
+      # 3. Verify Maven project
       # =========================================================
 
       - name: Verify Maven project
         run: |
+
+          echo "=========================================="
+          echo "Maven Project"
+          echo "=========================================="
+
           echo "Current directory:"
           pwd
 
@@ -87,101 +74,142 @@ jobs:
           ls -la
 
           echo
-          echo "POM file:"
-          ls -l pom.xml
+          echo "POM:"
+          ls -lh pom.xml
 
           echo
-          echo "POM coordinates:"
+          echo "Group ID:"
           mvn help:evaluate \
             -Dexpression=project.groupId \
             -q \
             -DforceStdout
 
+          echo
+          echo "Artifact ID:"
           mvn help:evaluate \
             -Dexpression=project.artifactId \
             -q \
             -DforceStdout
 
+          echo
+          echo "Version:"
           mvn help:evaluate \
             -Dexpression=project.version \
             -q \
             -DforceStdout
 
-
       # =========================================================
-      # 5. Get Maven package information from pom.xml
+      # 4. Read Maven package information
       # =========================================================
 
       - name: Read Maven package info
         id: maven_info
         run: |
-          
+
+          GROUP_ID=$(mvn help:evaluate \
+            -Dexpression=project.groupId \
+            -q \
+            -DforceStdout)
+
           ARTIFACT_ID=$(mvn help:evaluate \
             -Dexpression=project.artifactId \
             -q \
             -DforceStdout)
-          
+
           VERSION=$(mvn help:evaluate \
             -Dexpression=project.version \
             -q \
             -DforceStdout)
-          
-          BRANCH="${{ inputs.source_branch }}"
-          
-          PACKAGE_NAME="${ARTIFACT_ID}-${BRANCH}-${VERSION}"
-          
+
+          BRANCH="$SOURCE_BRANCH"
+
+          SAFE_BRANCH=$(echo "$BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
+
+          PACKAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}-${VERSION}"
+
+          echo "group_id=$GROUP_ID" >> "$GITHUB_OUTPUT"
           echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
           echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
-          
-          echo "Artifact: $ARTIFACT_ID"
-          echo "Branch:   $BRANCH"
-          echo "Version:  $VERSION"
-          echo "Package:  $PACKAGE_NAME"
+
+          echo
+          echo "=========================================="
+          echo "Maven Package Information"
+          echo "=========================================="
+
+          echo "Group ID:    $GROUP_ID"
+          echo "Artifact ID: $ARTIFACT_ID"
+          echo "Branch:      $BRANCH"
+          echo "Version:     $VERSION"
+          echo "Package:     $PACKAGE_NAME"
+
       # =========================================================
-      # 6. Create Maven settings.xml
+      # 5. Create Maven settings.xml
       # =========================================================
 
       - name: Create Maven settings.xml
         env:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
         run: |
+
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
-
       # =========================================================
-      # 7. Build Maven application
+      # 6. Build Maven application
       # =========================================================
 
       - name: Build with Maven
         run: |
-          mvn -B package --file pom.xml
 
+          mvn -B package \
+            --file pom.xml
 
       # =========================================================
-      # 8. Publish Maven package to GitHub Packages
+      # 7. Publish Maven package
       # =========================================================
 
       - name: Publish to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+
           mvn -B deploy \
             --file pom.xml \
             -s "$GITHUB_WORKSPACE/settings.xml"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-
 
       # =========================================================
-      # 9. Show published Maven package
+      # 8. Show published package
       # =========================================================
 
       - name: Show published package
         run: |
-          echo "Published Maven package:"
+
+          echo "=========================================="
+          echo "Published Maven Package"
+          echo "=========================================="
+
           echo
-          echo "Package name: ${{ steps.maven_info.outputs.package_name }}"
-          echo "Artifact ID:  ${{ steps.maven_info.outputs.artifact_id }}"
-          echo "Branch:       ${{ steps.maven_info.outputs.branch }}"
-          echo "Version:      ${{ steps.maven_info.outputs.version }}"
+          echo "Repository:"
+          echo "$SOURCE_REPOSITORY"
+
+          echo
+          echo "Branch:"
+          echo "$SOURCE_BRANCH"
+
+          echo
+          echo "Group ID:"
+          echo "${{ steps.maven_info.outputs.group_id }}"
+
+          echo
+          echo "Artifact ID:"
+          echo "${{ steps.maven_info.outputs.artifact_id }}"
+
+          echo
+          echo "Version:"
+          echo "${{ steps.maven_info.outputs.version }}"
+
+          echo
+          echo "Package name:"
+          echo "${{ steps.maven_info.outputs.package_name }}"
