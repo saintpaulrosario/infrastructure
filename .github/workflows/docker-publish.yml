@@ -19,10 +19,16 @@ on:
         default: 'com.saint:thales:0.0.1-SNAPSHOT'
 
       source_repo:
-        description: 'Source GitHub repository'
+        description: 'Source GitHub repository (owner/repository)'
         required: true
         type: string
-        default: 'https://github.com/saintpaulrosario/thales'
+        default: 'saintpaulrosario/thales'
+
+      source_branch:
+        description: 'Source Git branch'
+        required: true
+        type: string
+        default: 'main'
 
 jobs:
 
@@ -36,7 +42,9 @@ jobs:
     env:
       ARTIFACT_NAME: ${{ inputs.artifact_name }}
       ARTIFACT: ${{ inputs.artifact }}
+
       SOURCE_REPOSITORY: ${{ inputs.source_repo }}
+      SOURCE_BRANCH: ${{ inputs.source_branch }}
 
       REGISTRY: ghcr.io
       REGISTRY_OWNER: saintpaulrosario
@@ -63,6 +71,10 @@ jobs:
       # ---------------------------------------------------------
       - name: Show inputs
         run: |
+          echo "=========================================="
+          echo "Workflow Inputs"
+          echo "=========================================="
+
           echo "Artifact name:"
           echo "$ARTIFACT_NAME"
 
@@ -74,15 +86,16 @@ jobs:
           echo "Source repository:"
           echo "$SOURCE_REPOSITORY"
 
+          echo
+          echo "Source branch:"
+          echo "$SOURCE_BRANCH"
+
       # ---------------------------------------------------------
-      # Extract artifact ID and version
-      #
-      # com.saint:thales:0.0.1-SNAPSHOT
-      #           ^^^^^  ^^^^^^^^^^^^^^^
-      #           ID       version
+      # Set Docker image information
       # ---------------------------------------------------------
       - name: Set Docker image information
         run: |
+
           ARTIFACT_ID=$(echo "$ARTIFACT" | cut -d: -f2)
           VERSION=$(echo "$ARTIFACT" | cut -d: -f3)
 
@@ -96,11 +109,46 @@ jobs:
             exit 1
           fi
 
-          echo "ARTIFACT_ID=$ARTIFACT_ID"
-          echo "VERSION=$VERSION"
+          if [ -z "$SOURCE_BRANCH" ]; then
+            echo "ERROR: Could not determine source branch"
+            exit 1
+          fi
 
-          echo "IMAGE_NAME=$ARTIFACT_ID" >> "$GITHUB_ENV"
-          echo "IMAGE_VERSION=$VERSION" >> "$GITHUB_ENV"
+          # Make branch safe for Docker image names.
+          #
+          # alpha       -> alpha
+          # feature/foo -> feature-foo
+          # dev/test    -> dev-test
+          SAFE_BRANCH=$(echo "$SOURCE_BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
+
+          IMAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}"
+          IMAGE_VERSION="$VERSION"
+
+          SOURCE_REPOSITORY_URL="https://github.com/${SOURCE_REPOSITORY}"
+
+          echo "ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "SAFE_BRANCH=$SAFE_BRANCH" >> "$GITHUB_ENV"
+
+          echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
+          echo "IMAGE_VERSION=$IMAGE_VERSION" >> "$GITHUB_ENV"
+
+          echo "SOURCE_REPOSITORY_URL=$SOURCE_REPOSITORY_URL" >> "$GITHUB_ENV"
+
+          echo
+          echo "=========================================="
+          echo "Docker Image Information"
+          echo "=========================================="
+
+          echo "Artifact ID: $ARTIFACT_ID"
+          echo "Version: $VERSION"
+          echo "Branch: $SOURCE_BRANCH"
+          echo "Safe branch: $SAFE_BRANCH"
+          echo
+          echo "Image name: $IMAGE_NAME"
+          echo "Image version: $IMAGE_VERSION"
+          echo
+          echo "Source URL: $SOURCE_REPOSITORY_URL"
 
       # ---------------------------------------------------------
       # Create Maven settings.xml
@@ -116,9 +164,8 @@ jobs:
       # Download published Maven JAR
       # ---------------------------------------------------------
       - name: Download published JAR
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+
           mvn dependency:copy \
             -Dartifact="$ARTIFACT" \
             -Dtransitive=false \
@@ -130,6 +177,7 @@ jobs:
       # ---------------------------------------------------------
       - name: Set JAR filename
         run: |
+
           JAR=$(find "$GITHUB_WORKSPACE" \
             -maxdepth 1 \
             -type f \
@@ -149,36 +197,41 @@ jobs:
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
       # ---------------------------------------------------------
-      # Verify files
+      # Verify build files
       # ---------------------------------------------------------
       - name: Verify build files
         run: |
-          echo "Working directory:"
-          pwd
+
+          echo "=========================================="
+          echo "Build Information"
+          echo "=========================================="
+
+          echo "JAR:"
+          ls -lh "$JAR_FILE"
 
           echo
           echo "Dockerfile:"
           ls -lh Dockerfile
 
           echo
-          echo "JAR:"
-          ls -lh "$JAR_FILE"
-
-          echo
-          echo "Artifact:"
+          echo "Maven artifact:"
           echo "$ARTIFACT"
 
           echo
           echo "Artifact ID:"
-          echo "$IMAGE_NAME"
+          echo "$ARTIFACT_ID"
 
           echo
           echo "Version:"
-          echo "$IMAGE_VERSION"
+          echo "$VERSION"
 
           echo
           echo "Source repository:"
           echo "$SOURCE_REPOSITORY"
+
+          echo
+          echo "Source branch:"
+          echo "$SOURCE_BRANCH"
 
           echo
           echo "Docker image:"
@@ -210,7 +263,8 @@ jobs:
 
           build-args: |
             JAR_FILE=${{ env.JAR_FILE }}
-            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY }}
+            SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY_URL }}
+            SOURCE_BRANCH=${{ env.SOURCE_BRANCH }}
 
           tags: |
             ${{ env.REGISTRY }}/${{ env.REGISTRY_OWNER }}/${{ env.IMAGE_NAME }}:latest
@@ -221,9 +275,13 @@ jobs:
       # ---------------------------------------------------------
       - name: Show published images
         run: |
-          echo "Docker images published:"
-          echo
 
+          echo "=========================================="
+          echo "Docker Images Published"
+          echo "=========================================="
+
+          echo
           echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:latest"
 
+          echo
           echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"

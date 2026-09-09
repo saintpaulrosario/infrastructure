@@ -11,6 +11,12 @@ on:
         type: string
         default: 'https://github.com/saintpaulrosario/thales'
 
+      source_branch:
+        description: 'Source Git branch'
+        required: true
+        type: string
+        default: 'main'
+
 jobs:
   build:
 
@@ -51,6 +57,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           repository: ${{ steps.source.outputs.repository }}
+          ref: ${{ inputs.source_branch }}
 
 
       # =========================================================
@@ -108,43 +115,30 @@ jobs:
       - name: Read Maven package info
         id: maven_info
         run: |
-
-          GROUP_ID=$(mvn help:evaluate \
-            -Dexpression=project.groupId \
-            -q \
-            -DforceStdout)
-
+          
           ARTIFACT_ID=$(mvn help:evaluate \
             -Dexpression=project.artifactId \
             -q \
             -DforceStdout)
-
+          
           VERSION=$(mvn help:evaluate \
             -Dexpression=project.version \
             -q \
             -DforceStdout)
-
-          PACKAGING=$(mvn help:evaluate \
-            -Dexpression=project.packaging \
-            -q \
-            -DforceStdout)
-
-          echo "group_id=$GROUP_ID" >> "$GITHUB_OUTPUT"
+          
+          BRANCH="${{ inputs.source_branch }}"
+          
+          PACKAGE_NAME="${ARTIFACT_ID}-${BRANCH}-${VERSION}"
+          
           echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "packaging=$PACKAGING" >> "$GITHUB_OUTPUT"
-
-          echo
-          echo "======================================"
-          echo " Maven Application"
-          echo "======================================"
-          echo "Group ID:    $GROUP_ID"
-          echo "Artifact ID: $ARTIFACT_ID"
-          echo "Version:     $VERSION"
-          echo "Packaging:   $PACKAGING"
-          echo "======================================"
-
-
+          echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
+          
+          echo "Artifact: $ARTIFACT_ID"
+          echo "Branch:   $BRANCH"
+          echo "Version:  $VERSION"
+          echo "Package:  $PACKAGE_NAME"
       # =========================================================
       # 6. Create Maven settings.xml
       # =========================================================
@@ -185,19 +179,9 @@ jobs:
 
       - name: Show published package
         run: |
-
+          echo "Published Maven package:"
           echo
-          echo "======================================"
-          echo " Published Maven Package"
-          echo "======================================"
-
-          echo "Group ID:    ${{ steps.maven_info.outputs.group_id }}"
-          echo "Artifact ID: ${{ steps.maven_info.outputs.artifact_id }}"
-          echo "Version:     ${{ steps.maven_info.outputs.version }}"
-          echo "Packaging:   ${{ steps.maven_info.outputs.packaging }}"
-
-          echo
-          echo "Maven coordinate:"
-          echo "${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.artifact_id }}:${{ steps.maven_info.outputs.version }}"
-
-          echo "======================================"
+          echo "Package name: ${{ steps.maven_info.outputs.package_name }}"
+          echo "Artifact ID:  ${{ steps.maven_info.outputs.artifact_id }}"
+          echo "Branch:       ${{ steps.maven_info.outputs.branch }}"
+          echo "Version:      ${{ steps.maven_info.outputs.version }}"
