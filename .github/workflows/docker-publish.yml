@@ -54,7 +54,7 @@ jobs:
       # ---------------------------------------------------------
       # Checkout infrastructure repository
       # ---------------------------------------------------------
-      - name: Checkout repository
+      - name: Checkout infrastructure repository
         uses: actions/checkout@v6
 
       # ---------------------------------------------------------
@@ -67,7 +67,7 @@ jobs:
           distribution: 'temurin'
 
       # ---------------------------------------------------------
-      # Show inputs
+      # Show workflow inputs
       # ---------------------------------------------------------
       - name: Show inputs
         run: |
@@ -91,7 +91,60 @@ jobs:
           echo "$SOURCE_BRANCH"
 
       # ---------------------------------------------------------
-      # Set Docker image information
+      # Test access to source repository
+      # ---------------------------------------------------------
+      - name: Test source repository access
+        env:
+          SOURCE_REPO_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
+        run: |
+          echo "Testing access to:"
+          echo "$SOURCE_REPOSITORY"
+
+          echo
+          echo "Testing branch:"
+          echo "$SOURCE_BRANCH"
+
+          git ls-remote \
+            "https://x-access-token:${SOURCE_REPO_TOKEN}@github.com/${SOURCE_REPOSITORY}.git" \
+            "refs/heads/${SOURCE_BRANCH}"
+
+      # ---------------------------------------------------------
+      # Checkout application repository
+      # ---------------------------------------------------------
+      - name: Checkout application
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ env.SOURCE_REPOSITORY }}
+          ref: ${{ env.SOURCE_BRANCH }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          path: application
+
+      # ---------------------------------------------------------
+      # Show application checkout
+      # ---------------------------------------------------------
+      - name: Verify application checkout
+        run: |
+          echo "=========================================="
+          echo "Application Repository"
+          echo "=========================================="
+
+          echo "Repository:"
+          echo "$SOURCE_REPOSITORY"
+
+          echo
+          echo "Branch:"
+          echo "$SOURCE_BRANCH"
+
+          echo
+          echo "Application directory:"
+          ls -la application
+
+          echo
+          echo "POM:"
+          ls -lh application/pom.xml
+
+      # ---------------------------------------------------------
+      # Extract Maven information
       # ---------------------------------------------------------
       - name: Set Docker image information
         run: |
@@ -114,11 +167,13 @@ jobs:
             exit 1
           fi
 
-          # Make branch safe for Docker image names.
+          # Convert branch to a Docker-safe name.
           #
-          # alpha       -> alpha
-          # feature/foo -> feature-foo
-          # dev/test    -> dev-test
+          # main         -> main
+          # alpha        -> alpha
+          # feature/foo  -> feature-foo
+          # dev/test     -> dev-test
+          #
           SAFE_BRANCH=$(echo "$SOURCE_BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
 
           IMAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}"
@@ -128,6 +183,7 @@ jobs:
 
           echo "ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
           echo "SAFE_BRANCH=$SAFE_BRANCH" >> "$GITHUB_ENV"
 
           echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
@@ -144,11 +200,18 @@ jobs:
           echo "Version: $VERSION"
           echo "Branch: $SOURCE_BRANCH"
           echo "Safe branch: $SAFE_BRANCH"
+
           echo
-          echo "Image name: $IMAGE_NAME"
-          echo "Image version: $IMAGE_VERSION"
+          echo "Image name:"
+          echo "$IMAGE_NAME"
+
           echo
-          echo "Source URL: $SOURCE_REPOSITORY_URL"
+          echo "Image version:"
+          echo "$IMAGE_VERSION"
+
+          echo
+          echo "Source URL:"
+          echo "$SOURCE_REPOSITORY_URL"
 
       # ---------------------------------------------------------
       # Create Maven settings.xml
@@ -165,6 +228,9 @@ jobs:
       # ---------------------------------------------------------
       - name: Download published JAR
         run: |
+
+          echo "Downloading:"
+          echo "$ARTIFACT"
 
           mvn dependency:copy \
             -Dartifact="$ARTIFACT" \
@@ -191,13 +257,16 @@ jobs:
 
           JAR_NAME=$(basename "$JAR")
 
-          echo "Downloaded JAR:"
+          echo "=========================================="
+          echo "Downloaded JAR"
+          echo "=========================================="
+
           echo "$JAR_NAME"
 
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
       # ---------------------------------------------------------
-      # Verify build files
+      # Verify Docker build files
       # ---------------------------------------------------------
       - name: Verify build files
         run: |
@@ -206,12 +275,16 @@ jobs:
           echo "Build Information"
           echo "=========================================="
 
-          echo "JAR:"
-          ls -lh "$JAR_FILE"
+          echo "Working directory:"
+          pwd
 
           echo
           echo "Dockerfile:"
           ls -lh Dockerfile
+
+          echo
+          echo "JAR:"
+          ls -lh "$JAR_FILE"
 
           echo
           echo "Maven artifact:"
