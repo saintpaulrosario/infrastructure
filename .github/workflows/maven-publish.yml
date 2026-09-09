@@ -47,7 +47,7 @@ jobs:
           echo "Source Repository"
           echo "=========================================="
 
-          echo "URL:"
+          echo "Source URL:"
           echo "$SOURCE_REPOSITORY_URL"
 
           # Remove https://github.com/
@@ -154,10 +154,11 @@ jobs:
 
           BRANCH="$SOURCE_BRANCH"
 
-          # Convert characters that are unsuitable for package names
+          # Convert branch name into a safe package name.
+          #
           # Example:
           # feature/foo -> feature-foo
-          # release/v1 -> release-v1
+          # release/v1  -> release-v1
 
           SAFE_BRANCH=$(echo "$BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
 
@@ -167,6 +168,7 @@ jobs:
           echo "artifact_id=$ARTIFACT_ID" >> "$GITHUB_OUTPUT"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "branch=$BRANCH" >> "$GITHUB_OUTPUT"
+          echo "safe_branch=$SAFE_BRANCH" >> "$GITHUB_OUTPUT"
           echo "package_name=$PACKAGE_NAME" >> "$GITHUB_OUTPUT"
 
           echo
@@ -177,6 +179,7 @@ jobs:
           echo "Group ID:    $GROUP_ID"
           echo "Artifact ID: $ARTIFACT_ID"
           echo "Branch:      $BRANCH"
+          echo "Safe Branch: $SAFE_BRANCH"
           echo "Version:     $VERSION"
           echo "Package:     $PACKAGE_NAME"
 
@@ -224,14 +227,15 @@ jobs:
             -s "$GITHUB_WORKSPACE/settings.xml"
 
       # =========================================================
-      # 9. Show published package information
+      # 9. Show output in workflow log
       # =========================================================
 
       - name: Show published package
         run: |
 
+          echo
           echo "=========================================="
-          echo "Published Maven Package"
+          echo "MAVEN PACKAGE PUBLISHED"
           echo "=========================================="
 
           echo
@@ -259,5 +263,56 @@ jobs:
           echo "${{ steps.maven_info.outputs.version }}"
 
           echo
-          echo "Package name:"
+          echo "Maven Coordinate:"
+          echo "${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.artifact_id }}:${{ steps.maven_info.outputs.version }}"
+
+          echo
+          echo "Package Name:"
           echo "${{ steps.maven_info.outputs.package_name }}"
+
+          echo
+          echo "=========================================="
+          echo "BUILD SUCCESSFUL"
+          echo "=========================================="
+
+      # =========================================================
+      # 10. GitHub Actions Job Summary
+      # =========================================================
+
+      - name: Create GitHub Actions summary
+        run: |
+
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+
+          # 🚀 Maven Package Published
+
+          ## Source Repository
+
+          | Property | Value |
+          |---|---|
+          | Repository URL | \`${{ inputs.source_repo }}\` |
+          | Repository | \`${{ steps.source.outputs.repository }}\` |
+          | Branch | \`${SOURCE_BRANCH}\` |
+
+          ## Maven Package
+
+          | Property | Value |
+          |---|---|
+          | Group ID | \`${{ steps.maven_info.outputs.group_id }}\` |
+          | Artifact ID | \`${{ steps.maven_info.outputs.artifact_id }}\` |
+          | Version | \`${{ steps.maven_info.outputs.version }}\` |
+          | Package Name | \`${{ steps.maven_info.outputs.package_name }}\` |
+
+          ## Maven Coordinate
+
+          \`\`\`
+          ${{ steps.maven_info.outputs.group_id }}:${{ steps.maven_info.outputs.artifact_id }}:${{ steps.maven_info.outputs.version }}
+          \`\`\`
+
+          ## Status
+
+          ✅ **Build successful**
+
+          ✅ **Maven package published to GitHub Packages**
+
+          EOF
