@@ -7,10 +7,10 @@ on:
     inputs:
 
       source_repo:
-        description: 'Source GitHub repository (owner/repository)'
+        description: 'Source GitHub repository URL'
         required: true
         type: string
-        default: 'saintpaulrosario/thales'
+        default: 'https://github.com/saintpaulrosario/thales'
 
       source_branch:
         description: 'Source Git branch'
@@ -29,24 +29,55 @@ jobs:
       packages: write
 
     env:
-      SOURCE_REPOSITORY: ${{ inputs.source_repo }}
       SOURCE_BRANCH: ${{ inputs.source_branch }}
 
     steps:
 
       # =========================================================
-      # 1. Checkout Maven application repository
+      # 1. Parse source repository URL
+      # =========================================================
+
+      - name: Parse source repository URL
+        id: source
+        env:
+          SOURCE_REPOSITORY_URL: ${{ inputs.source_repo }}
+        run: |
+
+          echo "=========================================="
+          echo "Source Repository"
+          echo "=========================================="
+
+          echo "URL:"
+          echo "$SOURCE_REPOSITORY_URL"
+
+          # Remove https://github.com/
+          REPOSITORY="${SOURCE_REPOSITORY_URL#https://github.com/}"
+
+          # Remove optional .git
+          REPOSITORY="${REPOSITORY%.git}"
+
+          # Remove trailing /
+          REPOSITORY="${REPOSITORY%/}"
+
+          echo
+          echo "Repository:"
+          echo "$REPOSITORY"
+
+          echo "repository=$REPOSITORY" >> "$GITHUB_OUTPUT"
+
+      # =========================================================
+      # 2. Checkout Maven application repository
       # =========================================================
 
       - name: Checkout source repository
         uses: actions/checkout@v6
         with:
-          repository: ${{ env.SOURCE_REPOSITORY }}
+          repository: ${{ steps.source.outputs.repository }}
           ref: ${{ env.SOURCE_BRANCH }}
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
       # =========================================================
-      # 2. Setup Java
+      # 3. Setup Java
       # =========================================================
 
       - name: Set up JDK 21
@@ -56,7 +87,7 @@ jobs:
           distribution: 'temurin'
 
       # =========================================================
-      # 3. Verify Maven project
+      # 4. Verify Maven project
       # =========================================================
 
       - name: Verify Maven project
@@ -99,7 +130,7 @@ jobs:
             -DforceStdout
 
       # =========================================================
-      # 4. Read Maven package information
+      # 5. Read Maven package information
       # =========================================================
 
       - name: Read Maven package info
@@ -123,6 +154,11 @@ jobs:
 
           BRANCH="$SOURCE_BRANCH"
 
+          # Convert characters that are unsuitable for package names
+          # Example:
+          # feature/foo -> feature-foo
+          # release/v1 -> release-v1
+
           SAFE_BRANCH=$(echo "$BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
 
           PACKAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}-${VERSION}"
@@ -145,7 +181,7 @@ jobs:
           echo "Package:     $PACKAGE_NAME"
 
       # =========================================================
-      # 5. Create Maven settings.xml
+      # 6. Create Maven settings.xml
       # =========================================================
 
       - name: Create Maven settings.xml
@@ -157,17 +193,21 @@ jobs:
             > "$GITHUB_WORKSPACE/settings.xml"
 
       # =========================================================
-      # 6. Build Maven application
+      # 7. Build Maven application
       # =========================================================
 
       - name: Build with Maven
         run: |
 
+          echo "=========================================="
+          echo "Building Maven application"
+          echo "=========================================="
+
           mvn -B package \
             --file pom.xml
 
       # =========================================================
-      # 7. Publish Maven package
+      # 8. Publish Maven package to GitHub Packages
       # =========================================================
 
       - name: Publish to GitHub Packages
@@ -175,12 +215,16 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
 
+          echo "=========================================="
+          echo "Publishing Maven package"
+          echo "=========================================="
+
           mvn -B deploy \
             --file pom.xml \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
       # =========================================================
-      # 8. Show published package
+      # 9. Show published package information
       # =========================================================
 
       - name: Show published package
@@ -191,8 +235,12 @@ jobs:
           echo "=========================================="
 
           echo
+          echo "Repository URL:"
+          echo "${{ inputs.source_repo }}"
+
+          echo
           echo "Repository:"
-          echo "$SOURCE_REPOSITORY"
+          echo "${{ steps.source.outputs.repository }}"
 
           echo
           echo "Branch:"
