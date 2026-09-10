@@ -6,10 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       source_repo:
-        description: 'Source GitHub repository URL'
+        description: 'Full source GitHub repository URL'
         required: true
         type: string
-        default: 'https://github.com/saintpaulrosario/common'
+        default: 'https://github.com/saintpaulrosario/thales'
 
       source_branch:
         description: 'Source Git branch'
@@ -25,17 +25,64 @@ jobs:
       contents: read
       packages: write
 
-    env:
-      SOURCE_BRANCH: ${{ inputs.source_branch }}
-
     steps:
-      - name: Checkout source
+
+      # --------------------------------------------------
+      # Convert full URL:
+      #
+      # https://github.com/saintpaulrosario/thales
+      #
+      # to:
+      #
+      # saintpaulrosario/thales
+      # --------------------------------------------------
+      - name: Prepare source repository
+        shell: bash
+        run: |
+          REPO="${{ inputs.source_repo }}"
+          
+          REPO="${REPO#https://github.com/}"
+          REPO="${REPO#http://github.com/}"
+          REPO="${REPO%.git}"
+          REPO="${REPO%/}"
+          
+          echo "SOURCE_REPOSITORY=$REPO" >> "$GITHUB_ENV"
+          
+          echo "Repository: $REPO"
+          echo "Branch: ${{ inputs.source_branch }}"
+
+      # --------------------------------------------------
+      # Checkout private source repository
+      # --------------------------------------------------
+      - name: Checkout source repository
         uses: actions/checkout@v4
         with:
-          repository: ${{ inputs.source_repo }}
+          repository: ${{ env.SOURCE_REPOSITORY }}
           ref: ${{ inputs.source_branch }}
+          token: ${{ secrets.SOURCE_REPO_TOKEN }}
+          fetch-depth: 1
 
+      # --------------------------------------------------
+      # Set up Java
+      # --------------------------------------------------
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      # --------------------------------------------------
+      # Get version from pom.xml
+      #
+      # Example:
+      #   <version>0.0.1-SNAPSHOT</version>
+      #
+      # produces:
+      #   0.0.1-SNAPSHOT
+      # --------------------------------------------------
       - name: Get Maven version
+        shell: bash
         run: |
           VERSION=$(mvn help:evaluate \
             -Dexpression=project.version \
@@ -43,12 +90,47 @@ jobs:
             -DforceStdout)
           
           echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
+          
+          echo "Maven version: $VERSION"
 
+      # --------------------------------------------------
+      # Build
+      # --------------------------------------------------
       - name: Build Maven package
-        run: mvn clean package -DskipTests
+        run: |
+          mvn clean package -DskipTests
 
+      # --------------------------------------------------
+      # Determine artifact name
+      #
+      # Example:
+      #
+      # Repository: thales
+      # Branch:     main
+      # Version:    0.0.1-SNAPSHOT
+      #
+      # Result:
+      #
+      # thales-main-0.0.1-SNAPSHOT
+      # --------------------------------------------------
+      - name: Set artifact name
+        shell: bash
+        run: |
+          REPOSITORY_NAME="${SOURCE_REPOSITORY##*/}"
+          
+          ARTIFACT_NAME="${REPOSITORY_NAME}-${{ inputs.source_branch }}-${MAVEN_VERSION}"
+          
+          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
+          
+          echo "Artifact: $ARTIFACT_NAME"
+
+      # --------------------------------------------------
+      # Upload JAR
+      # --------------------------------------------------
       - name: Upload Maven artifact
         uses: actions/upload-artifact@v4
         with:
-          name: common-${{ env.SOURCE_BRANCH }}-${{ env.MAVEN_VERSION }}
-          path: target/*.jar
+          name: ${{ env.ARTIFACT_NAME }}
+          path: |
+            target/*.jar
+          if-no-files-found: error
