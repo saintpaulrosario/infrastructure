@@ -1,184 +1,594 @@
-name: Maven Package
 
-run-name: Build Maven package
+  name: Maven Package
 
-on:
-  workflow_dispatch:
-    inputs:
-      source_repo:
-        description: 'Full source GitHub repository URL'
-        required: true
-        type: string
-        default: 'https://github.com/saintpaulrosario/thales'
+  run-name: Build Maven package
 
-      source_branch:
-        description: 'Source Git branch'
-        required: true
-        type: string
-        default: 'main'
+  on:
+    workflow_dispatch:
+      inputs:
+        source_repo:
+          description: 'Full source GitHub repository URL'
+          required: true
+          type: string
+          default: 'https://github.com/saintpaulrosario/thales'
 
-jobs:
-  build:
-    runs-on: ubuntu-latest
+        source_branch:
+          description: 'Source Git branch'
+          required: true
+          type: string
+          default: 'main'
 
-    permissions:
-      contents: read
-      packages: write
+  jobs:
+    build:
+      runs-on: ubuntu-latest
 
-    steps:
+      permissions:
+        contents: read
+        packages: write
 
-      # --------------------------------------------------
-      # Prepare repository information
-      # --------------------------------------------------
-      - name: Prepare source repository
-        shell: bash
-        run: |
-          REPO="${{ inputs.source_repo }}"
-          
-          REPO="${REPO#https://github.com/}"
-          REPO="${REPO#http://github.com/}"
-          REPO="${REPO%.git}"
-          REPO="${REPO%/}"
-          
-          OWNER="${REPO%%/*}"
-          REPOSITORY="${REPO#*/}"
-          
-          echo "SOURCE_REPOSITORY=$REPO" >> "$GITHUB_ENV"
-          echo "SOURCE_OWNER=$OWNER" >> "$GITHUB_ENV"
-          echo "SOURCE_NAME=$REPOSITORY" >> "$GITHUB_ENV"
+      steps:
 
-      # --------------------------------------------------
-      # Checkout private source repository
-      # --------------------------------------------------
-      - name: Checkout source repository
-        uses: actions/checkout@v4
-        with:
-          repository: ${{ env.SOURCE_REPOSITORY }}
-          ref: ${{ inputs.source_branch }}
-          token: ${{ secrets.SOURCE_REPO_TOKEN }}
-          fetch-depth: 1
+        # ==================================================
+        # Parse source repository
+        # ==================================================
+        - name: Prepare source repository
+          shell: bash
+          run: |
+            REPO="${{ inputs.source_repo }}"
+            
+            REPO="${REPO#https://github.com/}"
+            REPO="${REPO#http://github.com/}"
+            REPO="${REPO%.git}"
+            REPO="${REPO%/}"
+            
+            OWNER="${REPO%%/*}"
+            REPOSITORY="${REPO#*/}"
+            
+            echo "SOURCE_REPOSITORY=$REPO" >> "$GITHUB_ENV"
+            echo "SOURCE_OWNER=$OWNER" >> "$GITHUB_ENV"
+            echo "SOURCE_NAME=$REPOSITORY" >> "$GITHUB_ENV"
+            
+            echo "Repository: $REPO"
+            echo "Branch: ${{ inputs.source_branch }}"
 
-      # --------------------------------------------------
-      # Set up Java
-      # --------------------------------------------------
-      - name: Set up JDK
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+        # ==================================================
+        # Checkout private repository
+        # ==================================================
+        - name: Checkout source repository
+          uses: actions/checkout@v4
+          with:
+            repository: ${{ env.SOURCE_REPOSITORY }}
+            ref: ${{ inputs.source_branch }}
+            token: ${{ secrets.SOURCE_REPO_TOKEN }}
+            fetch-depth: 1
 
-      # --------------------------------------------------
-      # Get Maven project information
-      # --------------------------------------------------
-      - name: Get Maven project information
-        shell: bash
-        run: |
-          VERSION=$(mvn help:evaluate \
-            -Dexpression=project.version \
-            -q \
-            -DforceStdout)
-          
-          GROUP_ID=$(mvn help:evaluate \
-            -Dexpression=project.groupId \
-            -q \
-            -DforceStdout)
-          
-          ARTIFACT_ID=$(mvn help:evaluate \
-            -Dexpression=project.artifactId \
-            -q \
-            -DforceStdout)
-          
-          PACKAGING=$(mvn help:evaluate \
-            -Dexpression=project.packaging \
-            -q \
-            -DforceStdout)
-          
-          echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "MAVEN_GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
-          echo "MAVEN_ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
-          echo "MAVEN_PACKAGING=$PACKAGING" >> "$GITHUB_ENV"
-          
-          echo "Group ID: $GROUP_ID"
-          echo "Artifact ID: $ARTIFACT_ID"
-          echo "Version: $VERSION"
-          echo "Packaging: $PACKAGING"
+        # ==================================================
+        # Java
+        # ==================================================
+        - name: Set up JDK
+          uses: actions/setup-java@v4
+          with:
+            distribution: temurin
+            java-version: '21'
+            cache: maven
 
-      # --------------------------------------------------
-      # Configure Maven GitHub Packages authentication
-      # --------------------------------------------------
-      - name: Configure Maven GitHub Packages
-        shell: bash
-        run: |
-          mkdir -p "$HOME/.m2"
-          
-          cat > "$HOME/.m2/settings.xml" <<EOF
-          <settings>
-            <servers>
-              <server>
-                <id>github</id>
-                <username>${SOURCE_OWNER}</username>
-                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
-              </server>
-            </servers>
-          </settings>
-          EOF
+        # ==================================================
+        # Read original Maven coordinates
+        # ==================================================
+        - name: Read Maven project information
+          shell: bash
+          run: |
+            GROUP_ID=$(mvn help:evaluate \
+              -Dexpression=project.groupId \
+              -q \
+              -DforceStdout)
+            
+            ARTIFACT_ID=$(mvn help:evaluate \
+              -Dexpression=project.artifactId \
+              -q \
+              -DforceStdout)
+            
+            VERSION=$(mvn help:evaluate \
+              -Dexpression=project.version \
+              -q \
+              -DforceStdout)
+            
+            PACKAGING=$(mvn help:evaluate \
+              -Dexpression=project.packaging \
+              -q \
+              -DforceStdout)
+            
+            echo "MAVEN_GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
+            echo "MAVEN_ROOT_ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
+            echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
+            echo "MAVEN_PACKAGING=$PACKAGING" >> "$GITHUB_ENV"
+            
+            echo "Group ID: $GROUP_ID"
+            echo "Root Artifact ID: $ARTIFACT_ID"
+            echo "Version: $VERSION"
+            echo "Packaging: $PACKAGING"
 
-      # --------------------------------------------------
-      # Build
-      # --------------------------------------------------
-      - name: Build Maven package
-        run: |
-          mvn clean package -DskipTests
+        # ==================================================
+        # Sanitize branch for Maven artifact IDs
+        #
+        # develop       -> develop
+        # feature/foo   -> feature-foo
+        # release/v1.0  -> release-v1.0
+        # ==================================================
+        - name: Create branch suffix
+          shell: bash
+          run: |
+            BRANCH="${{ inputs.source_branch }}"
+            
+            BRANCH_SUFFIX=$(printf '%s' "$BRANCH" \
+              | tr '/_' '--' \
+              | tr '[:upper:]' '[:lower:]' \
+              | sed 's/[^a-z0-9.-]/-/g' \
+              | sed 's/--*/-/g' \
+              | sed 's/^[.-]*//' \
+              | sed 's/[.-]*$//')
+            
+            if [ -z "$BRANCH_SUFFIX" ]; then
+              echo "Invalid branch name for Maven artifact ID"
+              exit 1
+            fi
+            
+            echo "BRANCH_SUFFIX=$BRANCH_SUFFIX" >> "$GITHUB_ENV"
+            
+            echo "Branch suffix: $BRANCH_SUFFIX"
 
-      # --------------------------------------------------
-      # Publish to GitHub Packages
-      # --------------------------------------------------
-      - name: Publish Maven package
-        run: |
-          mvn deploy -DskipTests \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/${SOURCE_REPOSITORY}
+        # ==================================================
+        # Copy complete project to temporary directory
+        # ==================================================
+        - name: Create temporary Maven workspace
+          shell: bash
+          run: |
+            BUILD_DIR="$RUNNER_TEMP/maven-build"
+            
+            mkdir -p "$BUILD_DIR"
+            
+            rsync -a \
+              --exclude='.git' \
+              "$GITHUB_WORKSPACE/" \
+              "$BUILD_DIR/"
+            
+            echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
+            
+            echo "Temporary Maven workspace:"
+            echo "$BUILD_DIR"
 
-      # --------------------------------------------------
-      # Build summary
-      # --------------------------------------------------
-      - name: Build summary
-        shell: bash
-        run: |
-          PACKAGE_URL="https://github.com/${SOURCE_REPOSITORY}/packages"
-          
-          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
-          ## Maven Package
-          
-          ### Build Information
-          
-          | Property | Value |
-          |---|---|
-          | Repository | \`${SOURCE_REPOSITORY}\` |
-          | Branch | \`${{ inputs.source_branch }}\` |
-          | Group ID | \`${MAVEN_GROUP_ID}\` |
-          | Artifact ID | \`${MAVEN_ARTIFACT_ID}\` |
-          | Version | \`${MAVEN_VERSION}\` |
-          | Packaging | \`${MAVEN_PACKAGING}\` |
-          | Package | \`${MAVEN_GROUP_ID}:${MAVEN_ARTIFACT_ID}\` |
-          | Registry | GitHub Packages |
-          | Package URL | [View package](${PACKAGE_URL}) |
-          
-          ### Maven Coordinate
-          
-          \`\`\`
-          ${MAVEN_GROUP_ID}:${MAVEN_ARTIFACT_ID}:${MAVEN_VERSION}
-          \`\`\`
-          
-          ### Deployment
-          
-          Published to:
-          
-          \`\`\`
-          https://maven.pkg.github.com/${SOURCE_REPOSITORY}
-          \`\`\`
-          
-          **Build:** \`${{ job.status }}\`
-          **Workflow run:** \`${{ github.run_number }}\`
-          **Commit:** \`${{ github.sha }}\`
-          EOF
+        # ==================================================
+        # Transform the Maven reactor
+        #
+        # Every project in the reactor gets:
+        #
+        #   artifactId -> artifactId-branch
+        #
+        # Internal parent/dependency references are updated
+        # to match.
+        #
+        # External dependencies are NOT changed.
+        # ==================================================
+        - name: Create branch-specific Maven reactor
+          shell: bash
+          run: |
+            cd "$BUILD_DIR"
+            
+            python3 <<'PY'
+            import os
+            import xml.etree.ElementTree as ET
+            from pathlib import Path
+            
+            BUILD_DIR = Path(os.environ["BUILD_DIR"])
+            SUFFIX = os.environ["BRANCH_SUFFIX"]
+            
+            NS = "http://maven.apache.org/POM/4.0.0"
+            PREFIX = "{" + NS + "}"
+            
+            ET.register_namespace("", NS)
+            
+            def tag(name):
+                return PREFIX + name
+            
+            def child(element, name):
+                return element.find(tag(name))
+            
+            def text(element, name):
+                node = child(element, name)
+            
+                if node is None:
+                    return None
+            
+                return node.text.strip() if node.text else None
+            
+            # ------------------------------------------------
+            # Find all Maven POM files.
+            #
+            # We intentionally inspect every pom.xml because
+            # modules may have their own module POMs.
+            # ------------------------------------------------
+            pom_files = sorted(BUILD_DIR.rglob("pom.xml"))
+            
+            if not pom_files:
+                raise RuntimeError("No pom.xml files found")
+            
+            print()
+            print("Maven POM files:")
+            
+            for pom in pom_files:
+                print(f"  {pom.relative_to(BUILD_DIR)}")
+            
+            # ------------------------------------------------
+            # First pass:
+            #
+            # Build a map of the project's original
+            # coordinates.
+            # ------------------------------------------------
+            projects = {}
+            
+            for pom in pom_files:
+                try:
+                    tree = ET.parse(pom)
+                except ET.ParseError as e:
+                    raise RuntimeError(f"Invalid XML: {pom}: {e}")
+            
+                root = tree.getroot()
+            
+                group_id = text(root, "groupId")
+                artifact_id = text(root, "artifactId")
+                version = text(root, "version")
+            
+                # Maven allows groupId/version to be inherited
+                # from a parent.
+                parent = child(root, "parent")
+            
+                parent_group_id = None
+                parent_version = None
+            
+                if parent is not None:
+                    parent_group_id = text(parent, "groupId")
+                    parent_version = text(parent, "version")
+            
+                if group_id is None and parent_group_id:
+                    group_id = parent_group_id
+            
+                if version is None and parent_version:
+                    version = parent_version
+            
+                if artifact_id:
+                    projects[artifact_id] = {
+                        "groupId": group_id,
+                        "version": version,
+                        "pom": pom,
+                    }
+            
+            # ------------------------------------------------
+            # Display discovered reactor projects.
+            # ------------------------------------------------
+            print()
+            print("Reactor projects:")
+            
+            for artifact_id, project in projects.items():
+                print(
+                    f"  {project['groupId']}:{artifact_id}"
+                    f":{project['version']}"
+                    f" -> {artifact_id}-{SUFFIX}"
+                )
+            
+            # ------------------------------------------------
+            # Mapping:
+            #
+            # common -> common-develop
+            # api    -> api-develop
+            # etc.
+            # ------------------------------------------------
+            artifact_mapping = {
+                artifact_id: f"{artifact_id}-{SUFFIX}"
+                for artifact_id in projects
+            }
+            
+            # ------------------------------------------------
+            # Helper to determine whether a dependency
+            # belongs to this Maven reactor.
+            # ------------------------------------------------
+            def is_internal_dependency(dep):
+                dependency_group = text(dep, "groupId")
+                dependency_artifact = text(dep, "artifactId")
+            
+                if dependency_artifact not in artifact_mapping:
+                    return False
+            
+                reactor_group = projects[
+                    dependency_artifact
+                ]["groupId"]
+            
+                # If both groups are known, require them to
+                # match. This prevents changing an unrelated
+                # external dependency that happens to have the
+                # same artifactId.
+                if dependency_group and reactor_group:
+                    return dependency_group == reactor_group
+            
+                return True
+            
+            # ------------------------------------------------
+            # Second pass:
+            #
+            # Modify only the temporary POM files.
+            # ------------------------------------------------
+            for pom in pom_files:
+            
+                tree = ET.parse(pom)
+                root = tree.getroot()
+            
+                original_project_artifact = text(
+                    root,
+                    "artifactId"
+                )
+            
+                # --------------------------------------------
+                # Project artifactId
+                # --------------------------------------------
+                project_artifact_node = child(
+                    root,
+                    "artifactId"
+                )
+            
+                if (
+                    project_artifact_node is not None
+                    and original_project_artifact in artifact_mapping
+                ):
+                    new_artifact = artifact_mapping[
+                        original_project_artifact
+                    ]
+            
+                    print(
+                        f"{pom.relative_to(BUILD_DIR)}: "
+                        f"project artifactId "
+                        f"{original_project_artifact} "
+                        f"-> {new_artifact}"
+                    )
+            
+                    project_artifact_node.text = new_artifact
+            
+                # --------------------------------------------
+                # Parent reference
+                #
+                # This is critical for a multi-module reactor.
+                #
+                # Original:
+                #
+                # <parent>
+                #   <artifactId>thales</artifactId>
+                # </parent>
+                #
+                # becomes:
+                #
+                # <parent>
+                #   <artifactId>thales-develop</artifactId>
+                # </parent>
+                # --------------------------------------------
+                parent = child(root, "parent")
+            
+                if parent is not None:
+                    parent_artifact = text(
+                        parent,
+                        "artifactId"
+                    )
+            
+                    if parent_artifact in artifact_mapping:
+            
+                        parent_artifact_node = child(
+                            parent,
+                            "artifactId"
+                        )
+            
+                        parent_artifact_node.text = (
+                            artifact_mapping[
+                                parent_artifact
+                            ]
+                        )
+            
+                        print(
+                            f"{pom.relative_to(BUILD_DIR)}: "
+                            f"parent artifactId "
+                            f"{parent_artifact} "
+                            f"-> "
+                            f"{artifact_mapping[parent_artifact]}"
+                        )
+            
+                # --------------------------------------------
+                # Dependencies
+                #
+                # Change only dependencies that belong to
+                # this reactor.
+                # --------------------------------------------
+                for dependencies_name in (
+                    "dependencies",
+                    "dependencyManagement",
+                ):
+            
+                    dependencies_parent = child(
+                        root,
+                        dependencies_name
+                    )
+            
+                    if dependencies_parent is None:
+                        continue
+            
+                    # dependencyManagement contains:
+                    #   <dependencies>
+                    #
+                    # Normal <dependencies> does too.
+                    dependencies = child(
+                        dependencies_parent,
+                        "dependencies"
+                    )
+            
+                    if dependencies is None:
+            
+                        # Normal <dependencies> directly
+                        # contains <dependency>.
+                        dependencies = dependencies_parent
+            
+                    for dependency in dependencies.findall(
+                        tag("dependency")
+                    ):
+            
+                        dependency_artifact = text(
+                            dependency,
+                            "artifactId"
+                        )
+            
+                        if not is_internal_dependency(
+                            dependency
+                        ):
+                            continue
+            
+                        new_artifact = artifact_mapping[
+                            dependency_artifact
+                        ]
+            
+                        artifact_node = child(
+                            dependency,
+                            "artifactId"
+                        )
+            
+                        artifact_node.text = new_artifact
+            
+                        print(
+                            f"{pom.relative_to(BUILD_DIR)}: "
+                            f"dependency artifactId "
+                            f"{dependency_artifact} "
+                            f"-> {new_artifact}"
+                        )
+            
+                # --------------------------------------------
+                # Write transformed temporary POM.
+                # --------------------------------------------
+                tree.write(
+                    pom,
+                    encoding="UTF-8",
+                    xml_declaration=True
+                )
+            
+            print()
+            print("Maven reactor transformation complete.")
+            
+            PY
+
+        # ==================================================
+        # Verify temporary Maven coordinates
+        # ==================================================
+        - name: Verify Maven coordinates
+          shell: bash
+          run: |
+            cd "$BUILD_DIR"
+            
+            echo "Temporary Maven projects:"
+            echo
+            
+            mvn help:evaluate \
+              -Dexpression=project.groupId \
+              -q \
+              -DforceStdout
+            
+            mvn help:evaluate \
+              -Dexpression=project.artifactId \
+              -q \
+              -DforceStdout
+            
+            mvn help:evaluate \
+              -Dexpression=project.version \
+              -q \
+              -DforceStdout
+            
+            echo
+            echo "Verifying original workspace was not modified..."
+            
+            cd "$GITHUB_WORKSPACE"
+            
+            git status --short
+
+        # ==================================================
+        # Configure Maven authentication
+        # ==================================================
+        - name: Configure Maven GitHub Packages
+          shell: bash
+          run: |
+            mkdir -p "$HOME/.m2"
+            
+            cat > "$HOME/.m2/settings.xml" <<EOF
+            <settings>
+              <servers>
+                <server>
+                  <id>github</id>
+                  <username>${SOURCE_OWNER}</username>
+                  <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
+                </server>
+              </servers>
+            </settings>
+            EOF
+
+        # ==================================================
+        # Build and deploy entire Maven reactor
+        # ==================================================
+        - name: Build and publish Maven packages
+          shell: bash
+          run: |
+            cd "$BUILD_DIR"
+            
+            mvn clean deploy \
+              -DskipTests \
+              -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/${SOURCE_REPOSITORY}
+
+        # ==================================================
+        # Build summary
+        # ==================================================
+        - name: Build summary
+          shell: bash
+          run: |
+            PACKAGE_URL="https://github.com/${SOURCE_REPOSITORY}/packages"
+            
+            cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+            ## Maven Package
+            
+            ### Build Information
+            
+            | Property | Value |
+            |---|---|
+            | Repository | \`${SOURCE_REPOSITORY}\` |
+            | Branch | \`${{ inputs.source_branch }}\` |
+            | Group ID | \`${MAVEN_GROUP_ID}\` |
+            | Version | \`${MAVEN_VERSION}\` |
+            | Packaging | \`${MAVEN_PACKAGING}\` |
+            | Branch suffix | \`${BRANCH_SUFFIX}\` |
+            | Registry | GitHub Packages |
+            | Package URL | [View packages](${PACKAGE_URL}) |
+            
+            ### Root Coordinate
+            
+            \`\`\`
+            ${MAVEN_GROUP_ID}:${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}:${MAVEN_VERSION}
+            \`\`\`
+            
+            ### Published Reactor
+            
+            Every Maven module in the reactor receives the branch suffix:
+            
+            \`\`\`
+            artifactId -> artifactId-${BRANCH_SUFFIX}
+            \`\`\`
+            
+            ### Deployment Repository
+            
+            \`\`\`
+            https://maven.pkg.github.com/${SOURCE_REPOSITORY}
+            \`\`\`
+            
+            **Workflow:** \`${{ github.run_number }}\`
+            
+            **Commit:** \`${{ github.sha }}\`
+            
+            **Status:** \`${{ job.status }}\`
+            EOF
