@@ -28,13 +28,7 @@ jobs:
     steps:
 
       # --------------------------------------------------
-      # Convert full URL:
-      #
-      # https://github.com/saintpaulrosario/thales
-      #
-      # to:
-      #
-      # saintpaulrosario/thales
+      # Prepare repository information
       # --------------------------------------------------
       - name: Prepare source repository
         shell: bash
@@ -46,10 +40,12 @@ jobs:
           REPO="${REPO%.git}"
           REPO="${REPO%/}"
           
-          echo "SOURCE_REPOSITORY=$REPO" >> "$GITHUB_ENV"
+          OWNER="${REPO%%/*}"
+          REPOSITORY="${REPO#*/}"
           
-          echo "Repository: $REPO"
-          echo "Branch: ${{ inputs.source_branch }}"
+          echo "SOURCE_REPOSITORY=$REPO" >> "$GITHUB_ENV"
+          echo "SOURCE_OWNER=$OWNER" >> "$GITHUB_ENV"
+          echo "SOURCE_NAME=$REPOSITORY" >> "$GITHUB_ENV"
 
       # --------------------------------------------------
       # Checkout private source repository
@@ -73,15 +69,9 @@ jobs:
           cache: maven
 
       # --------------------------------------------------
-      # Get version from pom.xml
-      #
-      # Example:
-      #   <version>0.0.1-SNAPSHOT</version>
-      #
-      # produces:
-      #   0.0.1-SNAPSHOT
+      # Get Maven project information
       # --------------------------------------------------
-      - name: Get Maven version
+      - name: Get Maven project information
         shell: bash
         run: |
           VERSION=$(mvn help:evaluate \
@@ -89,9 +79,50 @@ jobs:
             -q \
             -DforceStdout)
           
-          echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
+          GROUP_ID=$(mvn help:evaluate \
+            -Dexpression=project.groupId \
+            -q \
+            -DforceStdout)
           
-          echo "Maven version: $VERSION"
+          ARTIFACT_ID=$(mvn help:evaluate \
+            -Dexpression=project.artifactId \
+            -q \
+            -DforceStdout)
+          
+          PACKAGING=$(mvn help:evaluate \
+            -Dexpression=project.packaging \
+            -q \
+            -DforceStdout)
+          
+          echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "MAVEN_GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
+          echo "MAVEN_ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
+          echo "MAVEN_PACKAGING=$PACKAGING" >> "$GITHUB_ENV"
+          
+          echo "Group ID: $GROUP_ID"
+          echo "Artifact ID: $ARTIFACT_ID"
+          echo "Version: $VERSION"
+          echo "Packaging: $PACKAGING"
+
+      # --------------------------------------------------
+      # Configure Maven GitHub Packages authentication
+      # --------------------------------------------------
+      - name: Configure Maven GitHub Packages
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.m2"
+          
+          cat > "$HOME/.m2/settings.xml" <<EOF
+          <settings>
+            <servers>
+              <server>
+                <id>github</id>
+                <username>${SOURCE_OWNER}</username>
+                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
 
       # --------------------------------------------------
       # Build
@@ -101,36 +132,53 @@ jobs:
           mvn clean package -DskipTests
 
       # --------------------------------------------------
-      # Determine artifact name
-      #
-      # Example:
-      #
-      # Repository: thales
-      # Branch:     main
-      # Version:    0.0.1-SNAPSHOT
-      #
-      # Result:
-      #
-      # thales-main-0.0.1-SNAPSHOT
+      # Publish to GitHub Packages
       # --------------------------------------------------
-      - name: Set artifact name
-        shell: bash
+      - name: Publish Maven package
         run: |
-          REPOSITORY_NAME="${SOURCE_REPOSITORY##*/}"
-          
-          ARTIFACT_NAME="${REPOSITORY_NAME}-${{ inputs.source_branch }}-${MAVEN_VERSION}"
-          
-          echo "ARTIFACT_NAME=$ARTIFACT_NAME" >> "$GITHUB_ENV"
-          
-          echo "Artifact: $ARTIFACT_NAME"
+          mvn deploy -DskipTests \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/${SOURCE_REPOSITORY}
 
       # --------------------------------------------------
-      # Upload JAR
+      # Build summary
       # --------------------------------------------------
-      - name: Upload Maven artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ${{ env.ARTIFACT_NAME }}
-          path: |
-            target/*.jar
-          if-no-files-found: error
+      - name: Build summary
+        shell: bash
+        run: |
+          PACKAGE_URL="https://github.com/${SOURCE_REPOSITORY}/packages"
+          
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Maven Package
+          
+          ### Build Information
+          
+          | Property | Value |
+          |---|---|
+          | Repository | \`${SOURCE_REPOSITORY}\` |
+          | Branch | \`${{ inputs.source_branch }}\` |
+          | Group ID | \`${MAVEN_GROUP_ID}\` |
+          | Artifact ID | \`${MAVEN_ARTIFACT_ID}\` |
+          | Version | \`${MAVEN_VERSION}\` |
+          | Packaging | \`${MAVEN_PACKAGING}\` |
+          | Package | \`${MAVEN_GROUP_ID}:${MAVEN_ARTIFACT_ID}\` |
+          | Registry | GitHub Packages |
+          | Package URL | [View package](${PACKAGE_URL}) |
+          
+          ### Maven Coordinate
+          
+          \`\`\`
+          ${MAVEN_GROUP_ID}:${MAVEN_ARTIFACT_ID}:${MAVEN_VERSION}
+          \`\`\`
+          
+          ### Deployment
+          
+          Published to:
+          
+          \`\`\`
+          https://maven.pkg.github.com/${SOURCE_REPOSITORY}
+          \`\`\`
+          
+          **Build:** \`${{ job.status }}\`
+          **Workflow run:** \`${{ github.run_number }}\`
+          **Commit:** \`${{ github.sha }}\`
+          EOF
