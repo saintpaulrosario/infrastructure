@@ -6,3 +6,4 @@ vault_replicas     = 3
 vault_service_type = "ClusterIP"
 
 vault_token = "your-vault-root-token"
+mariadb_replication_password = "YOUR_EXISTING_REPLICATION_PASSWORD"

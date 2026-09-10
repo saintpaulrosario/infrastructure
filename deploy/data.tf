@@ -7,16 +7,8 @@ data "kubernetes_secret" "ghcr_secret" {
 
 data "kubernetes_namespace" "namespace" {
   metadata {
-    name = "alpha"
+    name = "main"
   }
-}
-
-data "local_file" "vault_init" {
-  filename = "${path.module}/vault-init.json"
-
-  depends_on = [
-    null_resource.vault_init
-  ]
 }
 
 

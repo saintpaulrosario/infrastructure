@@ -1,7 +1,7 @@
 variable "namespace" {
   description = "namespace for current repo. example alpah"
   type = string
-  default = "alpha"
+  default = "main"
   sensitive = false
 }
 

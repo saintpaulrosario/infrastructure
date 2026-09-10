@@ -1,30 +1,23 @@
 variable "vault_architecture" {
   type        = string
   description = "Vault deployment architecture: standalone or ha"
-  default     = "ha"
+  default     = "standalone"
 }
 
 variable "vault_replicas" {
   type        = number
   description = "Number of Vault server replicas"
-  default     = 3
+  default     = 1
 }
 
 variable "vault_service_type" {
   type        = string
-  description = "Kubernetes service type for Vault"
+  description = "Kubernetes service type for Vault server"
   default     = "ClusterIP"
 }
 
-variable "vault_token" {
-  type        = string
-  description = "Vault root token"
-  default     = ""
-  sensitive   = true
-}
-
 resource "helm_release" "vault" {
-  name             = "vault"
+  name             = "vaul-main"
   namespace        = var.namespace
   repository       = "https://helm.releases.hashicorp.com"
   chart            = "vault"
@@ -35,15 +28,7 @@ resource "helm_release" "vault" {
   set = [
     {
       name  = "server.ha.enabled"
-      value = var.vault_architecture == "ha" ? "true" : "false"
-    },
-    {
-      name  = "server.ha.replicas"
-      value = var.vault_replicas
-    },
-    {
-      name  = "server.ha.raft.enabled"
-      value = var.vault_architecture == "ha" ? "true" : "false"
+      value = "false"
     },
     {
       name  = "server.service.enabled"
@@ -51,7 +36,7 @@ resource "helm_release" "vault" {
     },
     {
       name  = "server.service.type"
-      value = var.vault_service_type
+      value = "ClusterIP"
     },
     {
       name  = "ui.enabled"
@@ -59,21 +44,7 @@ resource "helm_release" "vault" {
     },
     {
       name  = "ui.serviceType"
-      value = var.vault_service_type
+      value = "LoadBalancer"
     }
   ]
-}
-
-resource "null_resource" "vault_init" {
-  depends_on = [
-    helm_release.vault
-  ]
-
-  provisioner "local-exec" {
-    command = <<-EOT
-      kubectl exec -n ${var.namespace} vault-0 -- \
-        vault operator init \
-        -format=json > vault-init.json
-    EOT
-  }
 }

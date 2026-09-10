@@ -18,6 +18,11 @@ variable "mariadb_user_password" {
   sensitive   = true
 }
 
+variable "mariadb_replication_password" {
+  type      = string
+  sensitive = true
+}
+
 resource "helm_release" "maria" {
   name       = "mariadb"
   namespace  = var.namespace
@@ -69,7 +74,27 @@ resource "helm_release" "maria" {
     },
     {
       name  = "service.type"
-      value = "ClusterIP"
+      value = "NodePort"
+    },
+    {
+      name  = "service.nodePorts.mysql"
+      value = "31306"
+    },
+    {
+      name  = "auth.replicationPassword"
+      value = var.mariadb_replication_password
+    },
+    {
+      name  = "primary.service.type"
+      value = "NodePort"
+    },
+    {
+      name  = "secondary.service.type"
+      value = "NodePort"
+    },
+    {
+      name  = "secondary.service.nodePorts.mysql"
+      value = "31307"
     }
   ]
 }
