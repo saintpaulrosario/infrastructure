@@ -51,68 +51,68 @@ jobs:
 
     steps:
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Checkout infrastructure repository
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Checkout infrastructure repository
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Setup Java
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Show workflow inputs
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Show inputs
         run: |
           echo "=========================================="
           echo "Workflow Inputs"
           echo "=========================================="
-
+          
           echo "Artifact name:"
           echo "$ARTIFACT_NAME"
-
+          
           echo
           echo "Maven artifact:"
           echo "$ARTIFACT"
-
+          
           echo
           echo "Source repository:"
           echo "$SOURCE_REPOSITORY"
-
+          
           echo
           echo "Source branch:"
           echo "$SOURCE_BRANCH"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Test access to source repository
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Test source repository access
         env:
           SOURCE_REPO_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
         run: |
           echo "Testing access to:"
           echo "$SOURCE_REPOSITORY"
-
+          
           echo
           echo "Testing branch:"
           echo "$SOURCE_BRANCH"
-
+          
           git ls-remote \
             "https://x-access-token:${SOURCE_REPO_TOKEN}@github.com/${SOURCE_REPOSITORY}.git" \
             "refs/heads/${SOURCE_BRANCH}"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Checkout application repository
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Checkout application
         uses: actions/checkout@v6
         with:
@@ -121,103 +121,156 @@ jobs:
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
           path: application
 
-      # ---------------------------------------------------------
-      # Show application checkout
-      # ---------------------------------------------------------
+      # =========================================================
+      # Verify application checkout
+      # =========================================================
       - name: Verify application checkout
         run: |
           echo "=========================================="
           echo "Application Repository"
           echo "=========================================="
-
+          
           echo "Repository:"
           echo "$SOURCE_REPOSITORY"
-
+          
           echo
           echo "Branch:"
           echo "$SOURCE_BRANCH"
-
+          
           echo
           echo "Application directory:"
           ls -la application
-
+          
           echo
           echo "POM:"
           ls -lh application/pom.xml
 
-      # ---------------------------------------------------------
-      # Extract Maven information
-      # ---------------------------------------------------------
+      # =========================================================
+      # Extract Maven artifact information
+      #
+      # Input:
+      #
+      # com.saint:thales-develop:0.0.1-SNAPSHOT
+      #
+      # Result:
+      #
+      # GROUP_ID     = com.saint
+      # ARTIFACT_ID  = thales-develop
+      # VERSION      = 0.0.1-SNAPSHOT
+      #
+      # Docker name:
+      #
+      # thales
+      #
+      # Branch is NOT included in Docker name.
+      # =========================================================
       - name: Set Docker image information
+        shell: bash
         run: |
-
+          
+          GROUP_ID=$(echo "$ARTIFACT" | cut -d: -f1)
           ARTIFACT_ID=$(echo "$ARTIFACT" | cut -d: -f2)
           VERSION=$(echo "$ARTIFACT" | cut -d: -f3)
-
+          
+          if [ -z "$GROUP_ID" ]; then
+            echo "ERROR: Could not determine group ID"
+            exit 1
+          fi
+          
           if [ -z "$ARTIFACT_ID" ]; then
             echo "ERROR: Could not determine artifact ID"
             exit 1
           fi
-
+          
           if [ -z "$VERSION" ]; then
             echo "ERROR: Could not determine artifact version"
             exit 1
           fi
-
+          
           if [ -z "$SOURCE_BRANCH" ]; then
             echo "ERROR: Could not determine source branch"
             exit 1
           fi
-
-          # Convert branch to a Docker-safe name.
+          
+          # -------------------------------------------------------
+          # Docker image name
           #
-          # main         -> main
-          # alpha        -> alpha
-          # feature/foo  -> feature-foo
-          # dev/test     -> dev-test
+          # IMPORTANT:
+          # Branch is intentionally NOT included.
           #
-          SAFE_BRANCH=$(echo "$SOURCE_BRANCH" | sed 's#[^a-zA-Z0-9._-]#-#g')
-
-          IMAGE_NAME="${ARTIFACT_ID}-${SAFE_BRANCH}"
+          # thales -> thales
+          # -------------------------------------------------------
+          
+          IMAGE_NAME="$ARTIFACT_NAME"
+          
           IMAGE_VERSION="$VERSION"
-
+          
+          IMAGE="$REGISTRY/$REGISTRY_OWNER/$IMAGE_NAME"
+          
+          IMAGE_TAG="$IMAGE:$IMAGE_VERSION"
+          
           SOURCE_REPOSITORY_URL="https://github.com/${SOURCE_REPOSITORY}"
-
+          
+          # Maven coordinate
+          MAVEN_COORDINATE="$ARTIFACT"
+          
+          echo "GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
           echo "ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-
-          echo "SAFE_BRANCH=$SAFE_BRANCH" >> "$GITHUB_ENV"
-
+          
           echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
           echo "IMAGE_VERSION=$IMAGE_VERSION" >> "$GITHUB_ENV"
-
+          
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> "$GITHUB_ENV"
+          
           echo "SOURCE_REPOSITORY_URL=$SOURCE_REPOSITORY_URL" >> "$GITHUB_ENV"
-
+          
+          echo "MAVEN_COORDINATE=$MAVEN_COORDINATE" >> "$GITHUB_ENV"
+          
           echo
           echo "=========================================="
           echo "Docker Image Information"
           echo "=========================================="
-
-          echo "Artifact ID: $ARTIFACT_ID"
-          echo "Version: $VERSION"
-          echo "Branch: $SOURCE_BRANCH"
-          echo "Safe branch: $SAFE_BRANCH"
-
+          
+          echo "Group ID:"
+          echo "$GROUP_ID"
+          
           echo
-          echo "Image name:"
+          echo "Artifact ID:"
+          echo "$ARTIFACT_ID"
+          
+          echo
+          echo "Version:"
+          echo "$VERSION"
+          
+          echo
+          echo "Maven coordinate:"
+          echo "$MAVEN_COORDINATE"
+          
+          echo
+          echo "Source branch:"
+          echo "$SOURCE_BRANCH"
+          
+          echo
+          echo "Docker image name:"
           echo "$IMAGE_NAME"
-
+          
           echo
-          echo "Image version:"
-          echo "$IMAGE_VERSION"
-
+          echo "Docker image:"
+          echo "$IMAGE"
+          
+          echo
+          echo "Docker image tag:"
+          echo "$IMAGE_TAG"
+          
           echo
           echo "Source URL:"
           echo "$SOURCE_REPOSITORY_URL"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Create Maven settings.xml
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Create Maven settings.xml
         env:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
@@ -225,100 +278,105 @@ jobs:
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Download published Maven JAR
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Download published JAR
         run: |
-
+          
           echo "Downloading:"
           echo "$ARTIFACT"
-
+          
           mvn dependency:copy \
             -Dartifact="$ARTIFACT" \
             -Dtransitive=false \
             -DoutputDirectory="$GITHUB_WORKSPACE" \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Find downloaded JAR
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Set JAR filename
+        shell: bash
         run: |
-
+          
           JAR=$(find "$GITHUB_WORKSPACE" \
             -maxdepth 1 \
             -type f \
             -name "*.jar" \
             | head -n 1)
-
+          
           if [ -z "$JAR" ]; then
             echo "ERROR: JAR was not downloaded"
             exit 1
           fi
-
+          
           JAR_NAME=$(basename "$JAR")
-
+          
           echo "=========================================="
           echo "Downloaded JAR"
           echo "=========================================="
-
+          
           echo "$JAR_NAME"
-
+          
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Verify Docker build files
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Verify build files
         run: |
-
+          
           echo "=========================================="
           echo "Build Information"
           echo "=========================================="
-
+          
           echo "Working directory:"
           pwd
-
+          
           echo
           echo "Dockerfile:"
           ls -lh Dockerfile
-
+          
           echo
           echo "JAR:"
           ls -lh "$JAR_FILE"
-
+          
           echo
-          echo "Maven artifact:"
-          echo "$ARTIFACT"
-
+          echo "Maven coordinate:"
+          echo "$MAVEN_COORDINATE"
+          
+          echo
+          echo "Group ID:"
+          echo "$GROUP_ID"
+          
           echo
           echo "Artifact ID:"
           echo "$ARTIFACT_ID"
-
+          
           echo
           echo "Version:"
           echo "$VERSION"
-
+          
           echo
           echo "Source repository:"
           echo "$SOURCE_REPOSITORY"
-
+          
           echo
           echo "Source branch:"
           echo "$SOURCE_BRANCH"
-
+          
           echo
           echo "Docker image:"
-          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}"
-
+          echo "$IMAGE"
+          
           echo
           echo "Docker image version:"
-          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"
+          echo "$IMAGE_TAG"
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Login to GitHub Container Registry
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -326,9 +384,9 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Build and push Docker image
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
@@ -342,21 +400,83 @@ jobs:
             SOURCE_BRANCH=${{ env.SOURCE_BRANCH }}
 
           tags: |
-            ${{ env.REGISTRY }}/${{ env.REGISTRY_OWNER }}/${{ env.IMAGE_NAME }}:latest
-            ${{ env.REGISTRY }}/${{ env.REGISTRY_OWNER }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_VERSION }}
+            ${{ env.IMAGE }}:latest
+            ${{ env.IMAGE }}:${{ env.IMAGE_VERSION }}
 
-      # ---------------------------------------------------------
+      # =========================================================
       # Show published images
-      # ---------------------------------------------------------
+      # =========================================================
       - name: Show published images
         run: |
-
+          
           echo "=========================================="
           echo "Docker Images Published"
           echo "=========================================="
-
+          
           echo
-          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:latest"
-
+          echo "${IMAGE}:latest"
+          
           echo
-          echo "${REGISTRY}/${REGISTRY_OWNER}/${IMAGE_NAME}:${IMAGE_VERSION}"
+          echo "${IMAGE}:${IMAGE_VERSION}"
+
+      # =========================================================
+      # GitHub Actions build summary
+      # =========================================================
+      - name: Build summary
+        shell: bash
+        run: |
+          
+          GHCR_URL="https://github.com/${REGISTRY_OWNER}/packages/container/${IMAGE_NAME}"
+          
+          cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          ## Docker Package
+          
+          ### Build Information
+          
+          | Property | Value |
+          |---|---|
+          | Repository | \`${SOURCE_REPOSITORY}\` |
+          | Branch | \`${SOURCE_BRANCH}\` |
+          | Group ID | \`${GROUP_ID}\` |
+          | Artifact ID | \`${ARTIFACT_ID}\` |
+          | Version | \`${VERSION}\` |
+          | **Maven Coordinate** | **\`${MAVEN_COORDINATE}\`** |
+          | Docker Image Name | \`${IMAGE_NAME}\` |
+          | Docker Image | \`${IMAGE}\` |
+          | Docker Tag | \`${IMAGE_VERSION}\` |
+          | Registry | GitHub Container Registry |
+          | Package | [View package](${GHCR_URL}) |
+          
+          ### Docker Images
+          
+          \`\`\`
+          ${IMAGE}:latest
+          ${IMAGE}:${IMAGE_VERSION}
+          \`\`\`
+          
+          ### Maven Artifact
+          
+          \`\`\`
+          ${MAVEN_COORDINATE}
+          \`\`\`
+          
+          ### Source
+          
+          Repository:
+          
+          \`\`\`
+          ${SOURCE_REPOSITORY_URL}
+          \`\`\`
+          
+          Branch:
+          
+          \`\`\`
+          ${SOURCE_BRANCH}
+          \`\`\`
+          
+          **Workflow:** \`${{ github.run_number }}\`
+          
+          **Commit:** \`${{ github.sha }}\`
+          
+          **Status:** \`${{ job.status }}\`
+          EOF
