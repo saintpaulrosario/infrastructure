@@ -8,7 +8,7 @@
 # variable "image" {
 #   description = "Docker image for the application"
 #   type        = string
-#   default     = "ghcr.io/saintpaulrosario/thales:0.0.1-snapshot"
+#   default     = "ghcr.io/saintpaulrosario/thales-main:0.0.1-snapshot"
 #   sensitive   = false
 # }
 #
