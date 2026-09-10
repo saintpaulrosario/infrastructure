@@ -7,7 +7,7 @@ on:
     inputs:
 
       artifact_name:
-        description: 'Artifact name'
+        description: 'Artifact name without branch suffix'
         required: true
         type: string
         default: 'thales'
@@ -16,7 +16,7 @@ on:
         description: 'Maven artifact (groupId:artifactId:version)'
         required: true
         type: string
-        default: 'com.saint:thales:0.0.1-SNAPSHOT'
+        default: 'com.saint:thales-main:0.0.1-SNAPSHOT'
 
       source_repo:
         description: 'Source GitHub repository (owner/repository)'
@@ -51,28 +51,32 @@ jobs:
 
     steps:
 
-      # =========================================================
+      # ============================================================
       # Checkout infrastructure repository
-      # =========================================================
+      # ============================================================
+
       - name: Checkout infrastructure repository
         uses: actions/checkout@v6
         with:
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
 
-      # =========================================================
-      # Setup Java
-      # =========================================================
+      # ============================================================
+      # Java
+      # ============================================================
+
       - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
 
-      # =========================================================
+      # ============================================================
       # Show workflow inputs
-      # =========================================================
+      # ============================================================
+
       - name: Show inputs
         run: |
+          
           echo "=========================================="
           echo "Workflow Inputs"
           echo "=========================================="
@@ -92,27 +96,34 @@ jobs:
           echo "Source branch:"
           echo "$SOURCE_BRANCH"
 
-      # =========================================================
-      # Test access to source repository
-      # =========================================================
+      # ============================================================
+      # Test source repository access
+      # ============================================================
+
       - name: Test source repository access
         env:
           SOURCE_REPO_TOKEN: ${{ secrets.SOURCE_REPO_TOKEN }}
         run: |
-          echo "Testing access to:"
+          
+          echo "=========================================="
+          echo "Testing Source Repository Access"
+          echo "=========================================="
+          
+          echo "Repository:"
           echo "$SOURCE_REPOSITORY"
           
           echo
-          echo "Testing branch:"
+          echo "Branch:"
           echo "$SOURCE_BRANCH"
           
           git ls-remote \
             "https://x-access-token:${SOURCE_REPO_TOKEN}@github.com/${SOURCE_REPOSITORY}.git" \
             "refs/heads/${SOURCE_BRANCH}"
 
-      # =========================================================
+      # ============================================================
       # Checkout application repository
-      # =========================================================
+      # ============================================================
+
       - name: Checkout application
         uses: actions/checkout@v6
         with:
@@ -121,11 +132,13 @@ jobs:
           token: ${{ secrets.SOURCE_REPO_TOKEN }}
           path: application
 
-      # =========================================================
+      # ============================================================
       # Verify application checkout
-      # =========================================================
+      # ============================================================
+
       - name: Verify application checkout
         run: |
+          
           echo "=========================================="
           echo "Application Repository"
           echo "=========================================="
@@ -145,26 +158,11 @@ jobs:
           echo "POM:"
           ls -lh application/pom.xml
 
-      # =========================================================
-      # Extract Maven artifact information
-      #
-      # Input:
-      #
-      # com.saint:thales-develop:0.0.1-SNAPSHOT
-      #
-      # Result:
-      #
-      # GROUP_ID     = com.saint
-      # ARTIFACT_ID  = thales-develop
-      # VERSION      = 0.0.1-SNAPSHOT
-      #
-      # Docker name:
-      #
-      # thales
-      #
-      # Branch is NOT included in Docker name.
-      # =========================================================
-      - name: Set Docker image information
+      # ============================================================
+      # Parse Maven coordinate
+      # ============================================================
+
+      - name: Set Maven information
         shell: bash
         run: |
           
@@ -187,21 +185,142 @@ jobs:
             exit 1
           fi
           
-          if [ -z "$SOURCE_BRANCH" ]; then
-            echo "ERROR: Could not determine source branch"
+          echo "GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
+          echo "ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          
+          echo
+          echo "=========================================="
+          echo "Maven Information"
+          echo "=========================================="
+          
+          echo "Group ID:"
+          echo "$GROUP_ID"
+          
+          echo
+          echo "Artifact ID:"
+          echo "$ARTIFACT_ID"
+          
+          echo
+          echo "Version:"
+          echo "$VERSION"
+
+      # ============================================================
+      # Validate Maven artifact against source branch
+      # ============================================================
+
+      - name: Validate Maven artifact branch
+        shell: bash
+        run: |
+          
+          echo "=========================================="
+          echo "Validating Maven Artifact Branch"
+          echo "=========================================="
+          
+          # Normalize the Git branch exactly the same way
+          # the Maven publishing workflow does.
+          #
+          # main
+          #   -> main
+          #
+          # develop
+          #   -> develop
+          #
+          # feature/foo
+          #   -> feature-foo
+          #
+          # feature_bar
+          #   -> feature-bar
+          #
+          
+          BRANCH_SUFFIX=$(printf '%s' "$SOURCE_BRANCH" \
+            | tr '/_' '--' \
+            | tr '[:upper:]' '[:lower:]' \
+            | sed 's/[^a-z0-9.-]/-/g' \
+            | sed 's/--*/-/g' \
+            | sed 's/^[.-]*//' \
+            | sed 's/[.-]*$//')
+          
+          if [ -z "$BRANCH_SUFFIX" ]; then
+            echo "ERROR: Could not create branch suffix."
+            echo "Source branch: $SOURCE_BRANCH"
             exit 1
           fi
           
-          # -------------------------------------------------------
-          # Docker image name
-          #
-          # IMPORTANT:
-          # Branch is intentionally NOT included.
-          #
-          # thales -> thales
-          # -------------------------------------------------------
+          EXPECTED_ARTIFACT_ID="${ARTIFACT_NAME}-${BRANCH_SUFFIX}"
           
-          IMAGE_NAME="$ARTIFACT_NAME"
+          EXPECTED_COORDINATE="${GROUP_ID}:${EXPECTED_ARTIFACT_ID}:${VERSION}"
+          
+          echo "Source branch:"
+          echo "$SOURCE_BRANCH"
+          
+          echo
+          echo "Branch suffix:"
+          echo "$BRANCH_SUFFIX"
+          
+          echo
+          echo "Expected artifact ID:"
+          echo "$EXPECTED_ARTIFACT_ID"
+          
+          echo
+          echo "Actual artifact ID:"
+          echo "$ARTIFACT_ID"
+          
+          echo
+          echo "Expected Maven coordinate:"
+          echo "$EXPECTED_COORDINATE"
+          
+          echo
+          echo "Actual Maven coordinate:"
+          echo "$ARTIFACT"
+          
+          # ==========================================================
+          # Validate artifact ID
+          # ==========================================================
+          
+          if [ "$ARTIFACT_ID" != "$EXPECTED_ARTIFACT_ID" ]; then
+          
+            echo
+            echo "ERROR: Maven artifact does not match the source branch."
+            echo
+            echo "Source branch:"
+            echo "  $SOURCE_BRANCH"
+            echo
+            echo "Expected artifact:"
+            echo "  $EXPECTED_COORDINATE"
+            echo
+            echo "Received artifact:"
+            echo "  $ARTIFACT"
+            echo
+          
+            exit 1
+          fi
+          
+          echo
+          echo "Artifact branch validation PASSED."
+          
+          echo "BRANCH_SUFFIX=$BRANCH_SUFFIX" >> "$GITHUB_ENV"
+          echo "EXPECTED_ARTIFACT_ID=$EXPECTED_ARTIFACT_ID" >> "$GITHUB_ENV"
+
+      # ============================================================
+      # Set Docker image information
+      # ============================================================
+
+      - name: Set Docker image information
+        shell: bash
+        run: |
+          
+          # Docker image DOES include the branch suffix.
+          #
+          # Examples:
+          #
+          # thales-main
+          # thales-develop
+          # thales-alpha
+          # thales-feature-foo
+          #
+          
+          IMAGE_NAME="${ARTIFACT_NAME}-${BRANCH_SUFFIX}"
           
           IMAGE_VERSION="$VERSION"
           
@@ -211,12 +330,7 @@ jobs:
           
           SOURCE_REPOSITORY_URL="https://github.com/${SOURCE_REPOSITORY}"
           
-          # Maven coordinate
           MAVEN_COORDINATE="$ARTIFACT"
-          
-          echo "GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
-          echo "ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
-          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           
           echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
           echo "IMAGE_VERSION=$IMAGE_VERSION" >> "$GITHUB_ENV"
@@ -233,24 +347,16 @@ jobs:
           echo "Docker Image Information"
           echo "=========================================="
           
-          echo "Group ID:"
-          echo "$GROUP_ID"
-          
-          echo
-          echo "Artifact ID:"
-          echo "$ARTIFACT_ID"
-          
-          echo
-          echo "Version:"
-          echo "$VERSION"
-          
-          echo
           echo "Maven coordinate:"
           echo "$MAVEN_COORDINATE"
           
           echo
           echo "Source branch:"
           echo "$SOURCE_BRANCH"
+          
+          echo
+          echo "Branch suffix:"
+          echo "$BRANCH_SUFFIX"
           
           echo
           echo "Docker image name:"
@@ -268,23 +374,30 @@ jobs:
           echo "Source URL:"
           echo "$SOURCE_REPOSITORY_URL"
 
-      # =========================================================
+      # ============================================================
       # Create Maven settings.xml
-      # =========================================================
+      # ============================================================
+
       - name: Create Maven settings.xml
         env:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
         run: |
+          
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
-      # =========================================================
-      # Download published Maven JAR
-      # =========================================================
+      # ============================================================
+      # Download Maven JAR
+      # ============================================================
+
       - name: Download published JAR
         run: |
           
-          echo "Downloading:"
+          echo "=========================================="
+          echo "Downloading Maven Artifact"
+          echo "=========================================="
+          
+          echo "Artifact:"
           echo "$ARTIFACT"
           
           mvn dependency:copy \
@@ -293,9 +406,10 @@ jobs:
             -DoutputDirectory="$GITHUB_WORKSPACE" \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
-      # =========================================================
+      # ============================================================
       # Find downloaded JAR
-      # =========================================================
+      # ============================================================
+
       - name: Set JAR filename
         shell: bash
         run: |
@@ -321,9 +435,10 @@ jobs:
           
           echo "JAR_FILE=$JAR_NAME" >> "$GITHUB_ENV"
 
-      # =========================================================
-      # Verify Docker build files
-      # =========================================================
+      # ============================================================
+      # Verify build files
+      # ============================================================
+
       - name: Verify build files
         run: |
           
@@ -367,16 +482,21 @@ jobs:
           echo "$SOURCE_BRANCH"
           
           echo
+          echo "Branch suffix:"
+          echo "$BRANCH_SUFFIX"
+          
+          echo
           echo "Docker image:"
           echo "$IMAGE"
           
           echo
-          echo "Docker image version:"
+          echo "Docker image tag:"
           echo "$IMAGE_TAG"
 
-      # =========================================================
+      # ============================================================
       # Login to GitHub Container Registry
-      # =========================================================
+      # ============================================================
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -384,9 +504,10 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # =========================================================
+      # ============================================================
       # Build and push Docker image
-      # =========================================================
+      # ============================================================
+
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
         with:
@@ -398,14 +519,16 @@ jobs:
             JAR_FILE=${{ env.JAR_FILE }}
             SOURCE_REPOSITORY=${{ env.SOURCE_REPOSITORY_URL }}
             SOURCE_BRANCH=${{ env.SOURCE_BRANCH }}
+            SOURCE_COMMIT=${{ github.sha }}
 
           tags: |
             ${{ env.IMAGE }}:latest
             ${{ env.IMAGE }}:${{ env.IMAGE_VERSION }}
 
-      # =========================================================
+      # ============================================================
       # Show published images
-      # =========================================================
+      # ============================================================
+
       - name: Show published images
         run: |
           
@@ -419,9 +542,10 @@ jobs:
           echo
           echo "${IMAGE}:${IMAGE_VERSION}"
 
-      # =========================================================
-      # GitHub Actions build summary
-      # =========================================================
+      # ============================================================
+      # GitHub Actions summary
+      # ============================================================
+
       - name: Build summary
         shell: bash
         run: |
@@ -429,6 +553,7 @@ jobs:
           GHCR_URL="https://github.com/${REGISTRY_OWNER}/packages/container/${IMAGE_NAME}"
           
           cat >> "$GITHUB_STEP_SUMMARY" <<EOF
+          
           ## Docker Package
           
           ### Build Information
@@ -437,6 +562,7 @@ jobs:
           |---|---|
           | Repository | \`${SOURCE_REPOSITORY}\` |
           | Branch | \`${SOURCE_BRANCH}\` |
+          | Branch Suffix | \`${BRANCH_SUFFIX}\` |
           | Group ID | \`${GROUP_ID}\` |
           | Artifact ID | \`${ARTIFACT_ID}\` |
           | Version | \`${VERSION}\` |
@@ -474,9 +600,30 @@ jobs:
           ${SOURCE_BRANCH}
           \`\`\`
           
+          Commit:
+          
+          \`\`\`
+          ${{ github.sha }}
+          \`\`\`
+          
+          ### Artifact Validation
+          
+          Expected artifact ID:
+          
+          \`\`\`
+          ${EXPECTED_ARTIFACT_ID}
+          \`\`\`
+          
+          Actual artifact ID:
+          
+          \`\`\`
+          ${ARTIFACT_ID}
+          \`\`\`
+          
+          **Artifact branch validation:** PASSED
+          
           **Workflow:** \`${{ github.run_number }}\`
           
-          **Commit:** \`${{ github.sha }}\`
+          **Status:** \`${{ job.status }\`
           
-          **Status:** \`${{ job.status }}\`
           EOF
