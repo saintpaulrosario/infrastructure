@@ -39,9 +39,34 @@ jobs:
 
     steps:
 
-      # ------------------------------------------------------------
-      # Validate Maven coordinate
-      # ------------------------------------------------------------
+      # ============================================================
+      # Checkout infrastructure repository
+      #
+      # This is the repository containing:
+      #
+      #   Dockerfile
+      #   .github/workflows/...
+      #
+      # It is checked out into the workspace root.
+      # ============================================================
+
+      - name: Checkout infrastructure repository
+        uses: actions/checkout@v6
+
+
+      # ============================================================
+      # Parse Maven coordinate
+      #
+      # Example:
+      #
+      # com.saint:thales-main:0.0.1-SNAPSHOT
+      #
+      # becomes:
+      #
+      # GROUP_ID    = com.saint
+      # ARTIFACT_ID = thales-main
+      # VERSION     = 0.0.1-SNAPSHOT
+      # ============================================================
 
       - name: Parse Maven artifact
         shell: bash
@@ -51,8 +76,6 @@ jobs:
           echo "Parsing Maven Artifact"
           echo "=========================================="
 
-          ARTIFACT="$ARTIFACT"
-
           if [ "$(echo "$ARTIFACT" | tr -cd ':' | wc -c)" -ne 2 ]; then
             echo
             echo "ERROR: Invalid Maven coordinate:"
@@ -60,7 +83,6 @@ jobs:
             echo
             echo "Expected:"
             echo "  groupId:artifactId:version"
-            echo
             exit 1
           fi
 
@@ -93,20 +115,35 @@ jobs:
           echo
           echo "Group ID:"
           echo "  $GROUP_ID"
+
           echo
           echo "Artifact ID:"
           echo "  $ARTIFACT_ID"
+
           echo
           echo "Version:"
           echo "  $VERSION"
+
           echo
           echo "Maven Coordinate:"
           echo "  $MAVEN_COORDINATE"
 
 
-      # ------------------------------------------------------------
+      # ============================================================
       # Validate workflow branch against artifactId
-      # ------------------------------------------------------------
+      #
+      # main
+      #   -> thales-main
+      #
+      # develop
+      #   -> thales-develop
+      #
+      # alpha
+      #   -> thales-alpha
+      #
+      # feature/foo
+      #   -> thales-feature-foo
+      # ============================================================
 
       - name: Validate workflow branch and artifact
         shell: bash
@@ -122,8 +159,15 @@ jobs:
           echo "Workflow branch:"
           echo "  $WORKFLOW_BRANCH"
 
-          # Normalize the Git branch name in exactly the same
-          # way as the Maven publishing workflow.
+          # Normalize branch name.
+          #
+          # Examples:
+          #
+          # main        -> main
+          # develop     -> develop
+          # feature/foo -> feature-foo
+          # feature_bar -> feature-bar
+
           BRANCH_SUFFIX=$(printf '%s' "$WORKFLOW_BRANCH" \
             | tr '/_' '--' \
             | tr '[:upper:]' '[:lower:]' \
@@ -152,25 +196,28 @@ jobs:
           echo "Artifact ID:"
           echo "  $ARTIFACT_ID"
 
-          # Artifact ID must end with "-<workflow-branch>"
+          # Artifact ID must end with:
+          #
+          # -<workflow branch>
+
           if [[ "$ARTIFACT_ID" != *"$EXPECTED_SUFFIX" ]]; then
 
             echo
             echo "=========================================="
             echo "ERROR: Branch / Artifact mismatch"
             echo "=========================================="
-            echo
 
+            echo
             echo "Workflow branch:"
             echo "  $WORKFLOW_BRANCH"
 
             echo
-            echo "Expected artifact:"
-            echo "  <base-artifact>${EXPECTED_SUFFIX}"
+            echo "Artifact ID:"
+            echo "  $ARTIFACT_ID"
 
             echo
-            echo "Actual artifact:"
-            echo "  $ARTIFACT_ID"
+            echo "Expected suffix:"
+            echo "  $EXPECTED_SUFFIX"
 
             echo
             echo "Examples:"
@@ -199,18 +246,20 @@ jobs:
           echo "Artifact branch suffix:"
           echo "  $BRANCH_SUFFIX"
 
-          echo
+          echo "WORKFLOW_BRANCH=$WORKFLOW_BRANCH" >> "$GITHUB_ENV"
           echo "BRANCH_SUFFIX=$BRANCH_SUFFIX" >> "$GITHUB_ENV"
 
 
-      # ------------------------------------------------------------
-      # Checkout source repository
+      # ============================================================
+      # Checkout application source
       #
       # IMPORTANT:
+      #
       # There is NO source_branch input.
       #
-      # The workflow branch determines the source branch.
-      # ------------------------------------------------------------
+      # The application branch is always the same branch on which
+      # this workflow is running.
+      # ============================================================
 
       - name: Checkout application source
         uses: actions/checkout@v6
@@ -221,9 +270,11 @@ jobs:
           path: application
 
 
-      # ------------------------------------------------------------
-      # Create Maven settings
-      # ------------------------------------------------------------
+      # ============================================================
+      # Create Maven settings.xml
+      #
+      # This is used to authenticate against GitHub Packages.
+      # ============================================================
 
       - name: Create Maven settings.xml
         shell: bash
@@ -231,15 +282,20 @@ jobs:
           MAVEN_SETTINGS_XML: ${{ secrets.MAVEN_SETTINGS_XML }}
         run: |
 
+          if [ -z "$MAVEN_SETTINGS_XML" ]; then
+            echo "ERROR: MAVEN_SETTINGS_XML secret is empty."
+            exit 1
+          fi
+
           printf '%s' "$MAVEN_SETTINGS_XML" \
             > "$GITHUB_WORKSPACE/settings.xml"
 
-          echo "Created Maven settings.xml"
+          echo "Maven settings.xml created."
 
 
-      # ------------------------------------------------------------
+      # ============================================================
       # Setup Java
-      # ------------------------------------------------------------
+      # ============================================================
 
       - name: Setup Java
         uses: actions/setup-java@v5
@@ -248,9 +304,9 @@ jobs:
           java-version: '21'
 
 
-      # ------------------------------------------------------------
+      # ============================================================
       # Setup Maven
-      # ------------------------------------------------------------
+      # ============================================================
 
       - name: Setup Maven
         uses: stCarolas/setup-maven@v5
@@ -258,9 +314,17 @@ jobs:
           maven-version: 3.9.11
 
 
-      # ------------------------------------------------------------
-      # Download Maven artifact
-      # ------------------------------------------------------------
+      # ============================================================
+      # Download JAR from GitHub Packages
+      #
+      # The JAR is NOT coming from the application checkout.
+      #
+      # It is downloaded from GitHub Packages using the Maven
+      # coordinate.
+      #
+      # The JAR is placed in the workflow repository root because
+      # that is our Docker build context.
+      # ============================================================
 
       - name: Download Maven artifact
         shell: bash
@@ -271,7 +335,7 @@ jobs:
           echo "=========================================="
 
           echo
-          echo "Artifact:"
+          echo "Maven coordinate:"
           echo "  $MAVEN_COORDINATE"
 
           mvn dependency:copy \
@@ -280,10 +344,13 @@ jobs:
             -DoutputDirectory="$GITHUB_WORKSPACE" \
             -s "$GITHUB_WORKSPACE/settings.xml"
 
+          echo
+          echo "Maven artifact downloaded."
 
-      # ------------------------------------------------------------
-      # Locate JAR
-      # ------------------------------------------------------------
+
+      # ============================================================
+      # Locate downloaded JAR
+      # ============================================================
 
       - name: Locate JAR
         shell: bash
@@ -302,6 +369,9 @@ jobs:
           if [ -z "$JAR" ]; then
             echo
             echo "ERROR: Maven JAR was not found."
+            echo
+            echo "Workspace contents:"
+            find "$GITHUB_WORKSPACE" -maxdepth 2 -type f
             exit 1
           fi
 
@@ -315,10 +385,10 @@ jobs:
           echo "JAR_FILE=$JAR_FILE" >> "$GITHUB_ENV"
 
 
-      # ------------------------------------------------------------
-      # Docker image information
+      # ============================================================
+      # Prepare Docker image
       #
-      # Docker image name comes directly from artifactId.
+      # Docker image name is derived directly from artifactId.
       #
       # Example:
       #
@@ -327,7 +397,7 @@ jobs:
       # becomes:
       #
       # ghcr.io/saintpaulrosario/thales-main
-      # ------------------------------------------------------------
+      # ============================================================
 
       - name: Prepare Docker image
         shell: bash
@@ -355,20 +425,20 @@ jobs:
           echo "  $IMAGE"
 
           echo
-          echo "Version:"
+          echo "Image version:"
           echo "  $IMAGE_VERSION"
 
-          echo
-          echo "SOURCE_REPOSITORY_URL=$SOURCE_REPOSITORY_URL" >> "$GITHUB_ENV"
           echo "IMAGE_NAME=$IMAGE_NAME" >> "$GITHUB_ENV"
           echo "IMAGE_VERSION=$IMAGE_VERSION" >> "$GITHUB_ENV"
           echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+          echo "SOURCE_REPOSITORY_URL=$SOURCE_REPOSITORY_URL" >> "$GITHUB_ENV"
           echo "GHCR_URL=$GHCR_URL" >> "$GITHUB_ENV"
 
 
-      # ------------------------------------------------------------
-      # Login to GHCR
-      # ------------------------------------------------------------
+      # ============================================================
+      # Login to GitHub Container Registry
+      # ============================================================
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -378,9 +448,18 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
 
-      # ------------------------------------------------------------
+      # ============================================================
       # Build and push Docker image
-      # ------------------------------------------------------------
+      #
+      # Dockerfile is in the workflow repository.
+      #
+      # JAR is also in the workflow repository root.
+      #
+      # Therefore:
+      #
+      # context: .
+      # file: ./Dockerfile
+      # ============================================================
 
       - name: Build and push Docker image
         uses: docker/build-push-action@v6
@@ -400,9 +479,9 @@ jobs:
             ${{ env.IMAGE }}:${{ env.IMAGE_VERSION }}
 
 
-      # ------------------------------------------------------------
+      # ============================================================
       # GitHub Actions summary
-      # ------------------------------------------------------------
+      # ============================================================
 
       - name: Build summary
         shell: bash
@@ -414,15 +493,16 @@ jobs:
             echo "| Property | Value |"
             echo "|---|---|"
             echo "| Repository | \`${SOURCE_REPOSITORY}\` |"
-            echo "| Branch | \`${GITHUB_REF_NAME}\` |"
+            echo "| Branch | \`${WORKFLOW_BRANCH}\` |"
             echo "| Branch Suffix | \`${BRANCH_SUFFIX}\` |"
             echo "| Group ID | \`${GROUP_ID}\` |"
             echo "| Artifact ID | \`${ARTIFACT_ID}\` |"
             echo "| Version | \`${VERSION}\` |"
             echo "| **Maven Coordinate** | **\`${MAVEN_COORDINATE}\`** |"
+            echo "| JAR | \`${JAR_FILE}\` |"
             echo "| Docker Image Name | \`${IMAGE_NAME}\` |"
             echo "| Docker Image | \`${IMAGE}\` |"
             echo "| Docker Tag | \`${IMAGE_VERSION}\` |"
             echo "| Registry | GitHub Container Registry |"
-            echo "| Package | [View package](${GHCR_URL}) |"
+            echo "| Package | [View packages](https://github.com/${REGISTRY_OWNER}?tab=packages) |"
           } >> "$GITHUB_STEP_SUMMARY"
