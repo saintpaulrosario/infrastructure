@@ -1,44 +1,51 @@
-variable "application" {
+variable "application_thales" {
   description = "Name of application"
   type        = string
   default     = "thales"
-  sensitive   = false
 }
 
-variable "image" {
+variable "image_thales" {
   description = "Docker image for the application"
   type        = string
   default     = "ghcr.io/saintpaulrosario/thales-main:0.0.1-snapshot"
-  sensitive   = false
 }
 
-resource "kubernetes_service" "service" {
+variable "thales_node_port" {
+  description = "External NodePort for Thales"
+  type        = number
+  default     = 30080
+}
+
+resource "kubernetes_service" "service_thales" {
   metadata {
-    name      = var.application
+    name      = var.application_thales
     namespace = data.kubernetes_namespace.namespace.metadata[0].name
   }
 
   spec {
     selector = {
-      app = var.application
+      app = var.application_thales
     }
 
     port {
+      name        = "http"
       port        = 80
       target_port = 8080
+      node_port   = var.thales_node_port
+      protocol    = "TCP"
     }
 
-    type = "ClusterIP"
+    type = "NodePort"
   }
 }
 
-resource "kubernetes_deployment" "deployment" {
+resource "kubernetes_deployment" "deployment_thales" {
   metadata {
-    name      = var.application
+    name      = var.application_thales
     namespace = data.kubernetes_namespace.namespace.metadata[0].name
 
     labels = {
-      app = var.application
+      app = var.application_thales
     }
   }
 
@@ -47,14 +54,14 @@ resource "kubernetes_deployment" "deployment" {
 
     selector {
       match_labels = {
-        app = var.application
+        app = var.application_thales
       }
     }
 
     template {
       metadata {
         labels = {
-          app = var.application
+          app = var.application_thales
         }
       }
 
@@ -64,18 +71,20 @@ resource "kubernetes_deployment" "deployment" {
         }
 
         container {
-          name  = var.application
-          image = var.image
-
-          port {
-            container_port = 8080
-          }
+          name  = var.application_thales
+          image = var.image_thales
 
           image_pull_policy = "Always"
 
+          port {
+            name           = "http"
+            container_port = 8080
+            protocol       = "TCP"
+          }
+
           env {
             name  = "SPRING_PROFILES_ACTIVE"
-            value = "epsilon"
+            value = "default"
           }
         }
       }
