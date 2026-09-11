@@ -11,6 +11,12 @@ variable "ghcr_username" {
   sensitive = true
 }
 
+variable "api_domain_name" {
+  description = "namespace for current repo. example alpah"
+  type = string
+  default = "api.marielsoftwares.org"
+  sensitive = false
+}
 # variable "ghcr_secret" {
 #   type        = string
 #   default     = ""
