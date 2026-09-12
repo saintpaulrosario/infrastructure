@@ -14,7 +14,7 @@ variable "ghcr_username" {
 variable "api_domain_name" {
   description = "namespace for current repo. example alpah"
   type = string
-  default = "api.marielsoftwares.org"
+  default = "local.api.marielsoftwares.org"
   sensitive = false
 }
 # variable "ghcr_secret" {

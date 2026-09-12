@@ -16,7 +16,7 @@ variable "archimedes_node_port" {
   default     = null
 }
 
-resource "kubernetes_service" "service_archimedes" {
+resource "kubernetes_service_v1" "service_archimedes" {
   metadata {
     name      = var.application_archimedes
     namespace = data.kubernetes_namespace.namespace.metadata[0].name
