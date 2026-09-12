@@ -34,7 +34,7 @@ jobs:
     steps:
 
       # ============================================================
-      # Prepare repository information
+      # Prepare source repository information
       # ============================================================
 
       - name: Prepare source repository
@@ -84,65 +84,6 @@ jobs:
           cache: maven
 
       # ============================================================
-      # Configure Maven authentication
-      # ============================================================
-
-      - name: Configure Maven GitHub Packages
-        shell: bash
-        run: |
-          set -euo pipefail
-          
-          mkdir -p "$HOME/.m2"
-          
-          cat > "$HOME/.m2/settings.xml" <<EOF
-          <settings>
-            <servers>
-              <server>
-                <id>github</id>
-                <username>${SOURCE_OWNER}</username>
-                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
-              </server>
-            </servers>
-          
-            <profiles>
-              <profile>
-                <id>github-packages</id>
-          
-                <repositories>
-                  <repository>
-                    <id>github</id>
-                    <url>https://maven.pkg.github.com/saintpaulrosario/common</url>
-                    <releases>
-                      <enabled>true</enabled>
-                    </releases>
-                    <snapshots>
-                      <enabled>true</enabled>
-                    </snapshots>
-                  </repository>
-          
-                  <repository>
-                    <id>github</id>
-                    <url>https://maven.pkg.github.com/${SOURCE_REPOSITORY}</url>
-                    <releases>
-                      <enabled>true</enabled>
-                    </releases>
-                    <snapshots>
-                      <enabled>true</enabled>
-                    </snapshots>
-                  </repository>
-                </repositories>
-              </profile>
-            </profiles>
-          
-            <activeProfiles>
-              <activeProfile>github-packages</activeProfile>
-            </activeProfiles>
-          </settings>
-          EOF
-          
-          echo "Maven settings configured."
-
-      # ============================================================
       # Determine branch suffix
       # ============================================================
 
@@ -157,22 +98,26 @@ jobs:
             main)
               SUFFIX="main"
               ;;
+          
             develop)
               SUFFIX="develop"
               ;;
+          
             *)
-              SUFFIX="$(echo "$BRANCH" \
-                | tr '[:upper:]' '[:lower:]' \
-                | sed 's#[/_]#-#g' \
-                | sed 's#[^a-z0-9.-]#-#g' \
-                | sed 's#-\+#-#g' \
-                | sed 's#^-##' \
-                | sed 's#-$##')"
+              SUFFIX="$(
+                echo "$BRANCH" |
+                tr '[:upper:]' '[:lower:]' |
+                sed 's#[/_]#-#g' |
+                sed 's#[^a-z0-9.-]#-#g' |
+                sed 's#-\+#-#g' |
+                sed 's#^-##' |
+                sed 's#-$##'
+              )"
               ;;
           esac
           
           if [ -z "$SUFFIX" ]; then
-            echo "Invalid branch suffix"
+            echo "ERROR: Invalid branch suffix"
             exit 1
           fi
           
@@ -182,7 +127,80 @@ jobs:
           echo "Suffix: $SUFFIX"
 
       # ============================================================
-      # Create temporary build workspace
+      # Read Maven information directly from root pom.xml
+      #
+      # This does not invoke Maven, so it does not require resolving
+      # the external parent yet.
+      # ============================================================
+
+      - name: Read Maven metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          python3 <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          
+          pom_file = "source/pom.xml"
+          
+          ns = {
+              "m": "http://maven.apache.org/POM/4.0.0"
+          }
+          
+          tree = ET.parse(pom_file)
+          root = tree.getroot()
+          
+          def text(path):
+              node = root.find(path, ns)
+          
+              if node is None or node.text is None:
+                  return ""
+          
+              return node.text.strip()
+          
+          group_id = text("m:groupId")
+          
+          if not group_id:
+              group_id = text("m:parent/m:groupId")
+          
+          artifact_id = text("m:artifactId")
+          version = text("m:version")
+          packaging = text("m:packaging") or "jar"
+          
+          # Resolve ${revision}
+          if version == "${revision}":
+              revision = text("m:properties/m:revision")
+          
+              if revision:
+                  version = revision
+          
+          if not group_id:
+              raise RuntimeError("Unable to determine Maven groupId")
+          
+          if not artifact_id:
+              raise RuntimeError("Unable to determine Maven artifactId")
+          
+          if not version:
+              raise RuntimeError("Unable to determine Maven version")
+          
+          print("Maven metadata:")
+          print(f"  groupId:    {group_id}")
+          print(f"  artifactId: {artifact_id}")
+          print(f"  version:    {version}")
+          print(f"  packaging:  {packaging}")
+          
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"MAVEN_GROUP_ID={group_id}\n")
+              f.write(f"MAVEN_ARTIFACT_ID={artifact_id}\n")
+              f.write(f"MAVEN_VERSION={version}\n")
+              f.write(f"MAVEN_PACKAGING={packaging}\n")
+          PY
+
+      # ============================================================
+      # Create temporary Maven workspace
+      #
+      # Original source repository is never modified.
       # ============================================================
 
       - name: Create Maven build workspace
@@ -206,94 +224,12 @@ jobs:
           echo "$BUILD_DIR"
 
       # ============================================================
-      # Read root Maven metadata
+      # Transform Maven artifact IDs
       #
-      # This does NOT run Maven, so it does not require resolving
-      # the external common-main parent first.
+      # This keeps your existing approach.
       # ============================================================
 
-      - name: Read Maven metadata
-        shell: bash
-        run: |
-          set -euo pipefail
-          
-          python3 <<'PY'
-          import os
-          import xml.etree.ElementTree as ET
-          
-          build_dir = os.environ["BUILD_DIR"]
-          pom_file = os.path.join(build_dir, "pom.xml")
-          
-          ns = {"m": "http://maven.apache.org/POM/4.0.0"}
-          
-          root = ET.parse(pom_file).getroot()
-          
-          def text(path):
-              node = root.find(path, ns)
-              if node is None or node.text is None:
-                  return ""
-              return node.text.strip()
-          
-          group_id = text("m:groupId")
-          
-          if not group_id:
-              group_id = text("m:parent/m:groupId")
-          
-          artifact_id = text("m:artifactId")
-          version = text("m:version")
-          packaging = text("m:packaging") or "jar"
-          
-          # Resolve Maven CI-friendly ${revision}
-          if version == "${revision}":
-              revision = text("m:properties/m:revision")
-          
-              if revision:
-                  version = revision
-          
-          if not group_id:
-              raise RuntimeError("Unable to determine groupId")
-          
-          if not artifact_id:
-              raise RuntimeError("Unable to determine artifactId")
-          
-          if not version:
-              raise RuntimeError("Unable to determine version")
-          
-          print(f"groupId:    {group_id}")
-          print(f"artifactId: {artifact_id}")
-          print(f"version:    {version}")
-          print(f"packaging:  {packaging}")
-          
-          with open(os.environ["GITHUB_ENV"], "a") as f:
-              f.write(f"MAVEN_GROUP_ID={group_id}\n")
-              f.write(f"MAVEN_ARTIFACT_ID={artifact_id}\n")
-              f.write(f"MAVEN_VERSION={version}\n")
-              f.write(f"MAVEN_PACKAGING={packaging}\n")
-          PY
-
-      # ============================================================
-      # Transform ONLY reactor Maven projects
-      #
-      # Important:
-      #
-      # benjamin
-      # benjamin-web
-      # benjamin-common
-      #
-      # become:
-      #
-      # benjamin-main
-      # benjamin-web-main
-      # benjamin-common-main
-      #
-      # External dependencies remain unchanged:
-      #
-      # common-main
-      # web-main
-      # security-main
-      # ============================================================
-
-      - name: Transform Maven reactor
+      - name: Transform Maven artifact IDs
         shell: bash
         run: |
           set -euo pipefail
@@ -307,242 +243,220 @@ jobs:
           SUFFIX = os.environ["BRANCH_SUFFIX"]
           
           NS = "http://maven.apache.org/POM/4.0.0"
+          
           ET.register_namespace("", NS)
           
           def q(name):
               return f"{{{NS}}}{name}"
           
-          def get_text(node, name):
-              child = node.find(q(name))
-              if child is None or child.text is None:
-                  return None
-              return child.text.strip()
-          
-          def get_effective_group_id(root):
-              value = get_text(root, "groupId")
-          
-              if value:
-                  return value
-          
-              parent = root.find(q("parent"))
-          
-              if parent is not None:
-                  return get_text(parent, "groupId")
-          
-              return None
-          
-          def get_effective_version(root):
-              value = get_text(root, "version")
-          
-              if value:
-                  return value
-          
-              parent = root.find(q("parent"))
-          
-              if parent is not None:
-                  return get_text(parent, "version")
-          
-              return None
-          
           # --------------------------------------------------------
-          # Find actual reactor projects.
-          #
-          # We start with root pom.xml and recursively follow
-          # <modules>.
+          # Find all POM files
           # --------------------------------------------------------
           
-          reactor_poms = []
+          pom_files = list(BUILD_DIR.rglob("pom.xml"))
           
-          def discover_reactor(pom_path):
-              pom_path = pom_path.resolve()
+          if not pom_files:
+              raise RuntimeError("No pom.xml files found")
           
-              if pom_path in reactor_poms:
-                  return
+          print("POM files:")
           
-              if not pom_path.exists():
-                  raise RuntimeError(f"Missing reactor POM: {pom_path}")
-          
-              reactor_poms.append(pom_path)
-          
-              tree = ET.parse(pom_path)
-              root = tree.getroot()
-          
-              modules = root.find(q("modules"))
-          
-              if modules is None:
-                  return
-          
-              for module in modules.findall(q("module")):
-                  module_path = (pom_path.parent / module.text.strip())
-          
-                  if module_path.is_dir():
-                      module_path = module_path / "pom.xml"
-          
-                  discover_reactor(module_path)
-          
-          discover_reactor(BUILD_DIR / "pom.xml")
-          
-          print("")
-          print("Reactor projects:")
-          print("")
+          for pom in pom_files:
+              print(f"  {pom}")
           
           # --------------------------------------------------------
-          # Build mapping using groupId + artifactId.
+          # Read project artifact IDs
           # --------------------------------------------------------
           
           projects = {}
           
-          for pom_path in reactor_poms:
-              tree = ET.parse(pom_path)
+          for pom_file in pom_files:
+          
+              tree = ET.parse(pom_file)
               root = tree.getroot()
           
-              group_id = get_effective_group_id(root)
-              artifact_id = get_text(root, "artifactId")
-              version = get_effective_version(root)
+              artifact = root.find(q("artifactId"))
           
-              if not artifact_id:
-                  raise RuntimeError(
-                      f"Missing artifactId in {pom_path}"
-                  )
-          
-              key = (group_id, artifact_id)
-          
-              projects[key] = {
-                  "pom": pom_path,
-                  "group_id": group_id,
-                  "artifact_id": artifact_id,
-                  "version": version,
-                  "new_artifact_id": f"{artifact_id}-{SUFFIX}",
-              }
-          
-              print(
-                  f"{group_id}:{artifact_id}"
-                  f" -> {group_id}:{artifact_id}-{SUFFIX}"
-              )
-          
-          print("")
-          print("External Maven artifacts will NOT be renamed.")
-          print("")
-          
-          # --------------------------------------------------------
-          # Transform reactor POMs.
-          # --------------------------------------------------------
-          
-          for pom_path in reactor_poms:
-          
-              tree = ET.parse(pom_path)
-              root = tree.getroot()
-          
-              current_group = get_effective_group_id(root)
-              current_artifact = get_text(root, "artifactId")
-          
-              current_key = (current_group, current_artifact)
-          
-              if current_key not in projects:
+              if artifact is None or not artifact.text:
                   continue
           
-              current_project = projects[current_key]
+              artifact_id = artifact.text.strip()
+          
+              projects[artifact_id] = f"{artifact_id}-{SUFFIX}"
+          
+          print("")
+          print("Artifact mapping:")
+          
+          for old, new in projects.items():
+              print(f"  {old} -> {new}")
+          
+          # --------------------------------------------------------
+          # Transform POMs
+          # --------------------------------------------------------
+          
+          for pom_file in pom_files:
+          
+              tree = ET.parse(pom_file)
+              root = tree.getroot()
+          
+              artifact = root.find(q("artifactId"))
+          
+              if artifact is not None and artifact.text:
+                  current = artifact.text.strip()
+          
+                  if current in projects:
+                      artifact.text = projects[current]
           
               # ----------------------------------------------------
-              # Rename this project's artifactId.
-              # ----------------------------------------------------
-          
-              artifact_node = root.find(q("artifactId"))
-          
-              if artifact_node is not None:
-                  artifact_node.text = current_project["new_artifact_id"]
-          
-              # ----------------------------------------------------
-              # Parent:
-              #
-              # Only rename it if the parent is itself a reactor
-              # project.
+              # Transform parent artifactId if it is one of the
+              # local projects.
               # ----------------------------------------------------
           
               parent = root.find(q("parent"))
           
               if parent is not None:
           
-                  parent_group = get_text(parent, "groupId")
-                  parent_artifact = get_text(parent, "artifactId")
+                  parent_artifact = parent.find(q("artifactId"))
           
-                  parent_key = (parent_group, parent_artifact)
+                  if (
+                      parent_artifact is not None
+                      and parent_artifact.text
+                  ):
+                      current = parent_artifact.text.strip()
           
-                  if parent_key in projects:
-                      parent.find(q("artifactId")).text = \
-                          projects[parent_key]["new_artifact_id"]
+                      if current in projects:
+                          parent_artifact.text = projects[current]
           
               # ----------------------------------------------------
-              # Dependencies and dependencyManagement:
-              #
-              # Only rename dependencies belonging to the reactor.
+              # Transform dependency artifactIds if they belong to
+              # this Maven reactor.
               # ----------------------------------------------------
           
               for dependency in root.findall(
                   f".//{q('dependency')}"
               ):
           
-                  dep_group = get_text(dependency, "groupId")
-                  dep_artifact = get_text(dependency, "artifactId")
+                  dependency_artifact = dependency.find(
+                      q("artifactId")
+                  )
           
-                  dep_key = (dep_group, dep_artifact)
+                  if (
+                      dependency_artifact is not None
+                      and dependency_artifact.text
+                  ):
+                      current = dependency_artifact.text.strip()
           
-                  if dep_key in projects:
-                      dependency.find(q("artifactId")).text = \
-                          projects[dep_key]["new_artifact_id"]
-          
-              # ----------------------------------------------------
-              # IMPORTANT:
-              #
-              # Do NOT change <module> paths.
-              #
-              # These are filesystem paths, not Maven artifactIds.
-              #
-              # Example:
-              #
-              # <module>benjamin-web</module>
-              #
-              # stays:
-              #
-              # <module>benjamin-web</module>
-              # ----------------------------------------------------
+                      if current in projects:
+                          dependency_artifact.text = projects[current]
           
               tree.write(
-                  pom_path,
+                  pom_file,
                   encoding="UTF-8",
                   xml_declaration=True
               )
           
-          print("Maven reactor transformation complete.")
+          print("")
+          print("Maven transformation completed.")
           
           PY
 
       # ============================================================
-      # Show transformed POMs
+      # Configure Maven GitHub Packages
+      #
+      # IMPORTANT:
+      # This happens BEFORE any Maven command.
       # ============================================================
 
-      - name: Show transformed Maven reactor
+      - name: Configure Maven GitHub Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          mkdir -p "$HOME/.m2"
+          
+          cat > "$HOME/.m2/settings.xml" <<EOF
+          <settings>
+          
+            <servers>
+          
+              <server>
+                <id>github</id>
+                <username>${SOURCE_OWNER}</username>
+                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
+              </server>
+          
+            </servers>
+          
+            <profiles>
+          
+              <profile>
+          
+                <id>github-packages</id>
+          
+                <repositories>
+          
+                  <repository>
+                    <id>github</id>
+                    <url>https://maven.pkg.github.com/saintpaulrosario/common</url>
+          
+                    <releases>
+                      <enabled>true</enabled>
+                    </releases>
+          
+                    <snapshots>
+                      <enabled>true</enabled>
+                    </snapshots>
+                  </repository>
+          
+                </repositories>
+          
+              </profile>
+          
+            </profiles>
+          
+            <activeProfiles>
+          
+              <activeProfile>github-packages</activeProfile>
+          
+            </activeProfiles>
+          
+          </settings>
+          EOF
+          
+          echo "Maven settings configured."
+
+      # ============================================================
+      # Show transformed root POM
+      # ============================================================
+
+      - name: Show transformed Maven root project
         shell: bash
         run: |
           set -euo pipefail
           
           echo ""
           echo "=========================================="
-          echo "Transformed Maven POMs"
+          echo "Transformed Maven root project"
           echo "=========================================="
           
-          find "$BUILD_DIR" \
-            -name pom.xml \
-            -print \
-            -exec grep -E \
-              '<(groupId|artifactId|version|module)>' \
-              {} \;
+          echo "POM:"
+          echo "$BUILD_DIR/pom.xml"
+          
+          echo "Expected root artifact:"
+          echo "${MAVEN_ARTIFACT_ID}-${BRANCH_SUFFIX}"
+          
+          echo ""
+          echo "Root POM artifactId:"
+          
+          grep -n \
+            "<artifactId>" \
+            "$BUILD_DIR/pom.xml" |
+            head -10
 
       # ============================================================
-      # Verify Maven reactor
+      # Verify transformed Maven reactor
       #
-      # Do NOT use -q here while debugging.
-      # This exposes the real Maven error.
+      # FIX:
+      # First run Maven without -q so the real error is visible.
       # ============================================================
 
       - name: Verify transformed Maven reactor
@@ -558,12 +472,15 @@ jobs:
           echo "=========================================="
           
           mvn validate -DskipTests
+          
+          echo ""
+          echo "Maven validation successful."
 
       # ============================================================
-      # Verify root coordinates
+      # Verify Maven coordinates
       # ============================================================
 
-      - name: Verify root coordinates
+      - name: Verify Maven coordinates
         shell: bash
         run: |
           set -euo pipefail
@@ -572,46 +489,63 @@ jobs:
           
           echo ""
           echo "=========================================="
-          echo "Root Maven coordinates"
+          echo "Resolved Maven coordinates"
           echo "=========================================="
           
-          GROUP_ID="$(mvn help:evaluate \
-            -Dexpression=project.groupId \
-            -q \
-            -DforceStdout)"
+          GROUP_ID="$(
+            mvn help:evaluate \
+              -Dexpression=project.groupId \
+              -q \
+              -DforceStdout
+          )"
           
-          ARTIFACT_ID="$(mvn help:evaluate \
-            -Dexpression=project.artifactId \
-            -q \
-            -DforceStdout)"
+          ARTIFACT_ID="$(
+            mvn help:evaluate \
+              -Dexpression=project.artifactId \
+              -q \
+              -DforceStdout
+          )"
           
-          VERSION="$(mvn help:evaluate \
-            -Dexpression=project.version \
-            -q \
-            -DforceStdout)"
+          VERSION="$(
+            mvn help:evaluate \
+              -Dexpression=project.version \
+              -q \
+              -DforceStdout
+          )"
           
-          PACKAGING="$(mvn help:evaluate \
-            -Dexpression=project.packaging \
-            -q \
-            -DforceStdout)"
+          PACKAGING="$(
+            mvn help:evaluate \
+              -Dexpression=project.packaging \
+              -q \
+              -DforceStdout
+          )"
           
           echo "Group ID:    $GROUP_ID"
           echo "Artifact ID: $ARTIFACT_ID"
           echo "Version:     $VERSION"
           echo "Packaging:   $PACKAGING"
           
-          EXPECTED="${MAVEN_ARTIFACT_ID}-${BRANCH_SUFFIX}"
+          EXPECTED_ARTIFACT="${MAVEN_ARTIFACT_ID}-${BRANCH_SUFFIX}"
           
-          if [ "$ARTIFACT_ID" != "$EXPECTED" ]; then
+          if [ "$ARTIFACT_ID" != "$EXPECTED_ARTIFACT" ]; then
+          
             echo ""
             echo "ERROR: Unexpected artifactId"
-            echo "Expected: $EXPECTED"
-            echo "Actual:   $ARTIFACT_ID"
+            echo ""
+            echo "Expected:"
+            echo "$EXPECTED_ARTIFACT"
+            echo ""
+            echo "Actual:"
+            echo "$ARTIFACT_ID"
+          
             exit 1
           fi
+          
+          echo ""
+          echo "Maven coordinates verified."
 
       # ============================================================
-      # Build and deploy
+      # Deploy Maven packages
       # ============================================================
 
       - name: Deploy Maven packages
@@ -621,11 +555,16 @@ jobs:
           
           cd "$BUILD_DIR"
           
+          echo ""
+          echo "=========================================="
+          echo "Deploying Maven packages"
+          echo "=========================================="
+          
           mvn clean deploy \
             -DskipTests
 
       # ============================================================
-      # Verify source repository was not modified
+      # Verify original source repository was not modified
       # ============================================================
 
       - name: Verify source repository unchanged
@@ -637,7 +576,9 @@ jobs:
           
           if [ -n "$(git status --porcelain)" ]; then
             echo "ERROR: Source repository was modified."
+          
             git status --short
+          
             exit 1
           fi
           
@@ -654,6 +595,7 @@ jobs:
           echo "=========================================="
           echo "Build Summary"
           echo "=========================================="
+          
           echo "Repository:  $SOURCE_REPOSITORY"
           echo "Branch:      ${{ inputs.source_branch }}"
           echo "Suffix:      $BRANCH_SUFFIX"
@@ -661,4 +603,5 @@ jobs:
           echo "Artifact:    ${MAVEN_ARTIFACT_ID}-${BRANCH_SUFFIX}"
           echo "Version:     $MAVEN_VERSION"
           echo "Packaging:   $MAVEN_PACKAGING"
+          
           echo "=========================================="
