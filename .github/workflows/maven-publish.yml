@@ -33,18 +33,28 @@ jobs:
       - name: Prepare source repository
         shell: bash
         run: |
+          set -euo pipefail
+          
           REPO="${{ inputs.source_repo }}"
           
+          # Remove GitHub URL prefix
           REPO="${REPO#https://github.com/}"
           REPO="${REPO#http://github.com/}"
+          
+          # Remove .git suffix
           REPO="${REPO%.git}"
+          
+          # Remove trailing slash
           REPO="${REPO%/}"
           
+          # Extract owner and repository
           OWNER="${REPO%%/*}"
           REPOSITORY="${REPO#*/}"
           
-          if [ -z "$OWNER" ] || [ -z "$REPOSITORY" ]; then
-            echo "Invalid GitHub repository URL: ${{ inputs.source_repo }}"
+          # Validate
+          if [ -z "$OWNER" ] || [ -z "$REPOSITORY" ] || [ "$OWNER" = "$REPOSITORY" ]; then
+            echo "ERROR: Invalid GitHub repository URL:"
+            echo "${{ inputs.source_repo }}"
             exit 1
           fi
           
@@ -52,8 +62,13 @@ jobs:
           echo "SOURCE_OWNER=$OWNER" >> "$GITHUB_ENV"
           echo "SOURCE_NAME=$REPOSITORY" >> "$GITHUB_ENV"
           
-          echo "Repository: $REPO"
-          echo "Branch: ${{ inputs.source_branch }}"
+          echo
+          echo "Source repository:"
+          echo "  Repository: $REPO"
+          echo "  Owner:      $OWNER"
+          echo "  Name:       $REPOSITORY"
+          echo "  Branch:     ${{ inputs.source_branch }}"
+          echo
 
       # ==================================================
       # Checkout private source repository
@@ -78,52 +93,176 @@ jobs:
 
       # ==================================================
       # Read original Maven project information
+      #
+      # Read directly from pom.xml.
+      #
+      # This avoids running Maven before Maven authentication
+      # and avoids resolving private dependencies just to
+      # determine the project coordinates.
       # ==================================================
       - name: Read Maven project information
         shell: bash
         run: |
-          GROUP_ID=$(mvn help:evaluate \
-            -Dexpression=project.groupId \
-            -q \
-            -DforceStdout)
+          set -euo pipefail
           
-          ARTIFACT_ID=$(mvn help:evaluate \
-            -Dexpression=project.artifactId \
-            -q \
-            -DforceStdout)
+          python3 <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
           
-          VERSION=$(mvn help:evaluate \
-            -Dexpression=project.version \
-            -q \
-            -DforceStdout)
+          pom = Path("pom.xml")
           
-          PACKAGING=$(mvn help:evaluate \
-            -Dexpression=project.packaging \
-            -q \
-            -DforceStdout)
+          if not pom.exists():
+              raise SystemExit(
+                  "ERROR: Root pom.xml was not found."
+              )
           
-          echo "MAVEN_GROUP_ID=$GROUP_ID" >> "$GITHUB_ENV"
-          echo "MAVEN_ROOT_ARTIFACT_ID=$ARTIFACT_ID" >> "$GITHUB_ENV"
-          echo "MAVEN_VERSION=$VERSION" >> "$GITHUB_ENV"
-          echo "MAVEN_PACKAGING=$PACKAGING" >> "$GITHUB_ENV"
+          tree = ET.parse(pom)
+          root = tree.getroot()
           
-          echo "Group ID: $GROUP_ID"
-          echo "Root Artifact ID: $ARTIFACT_ID"
-          echo "Version: $VERSION"
-          echo "Packaging: $PACKAGING"
+          namespace = {
+              "m": "http://maven.apache.org/POM/4.0.0"
+          }
+          
+          def get_value(parent, name):
+              node = parent.find(
+                  f"m:{name}",
+                  namespace
+              )
+          
+              if node is None:
+                  return None
+          
+              if node.text is None:
+                  return None
+          
+              return node.text.strip()
+          
+          # ----------------------------------------------
+          # Read project values
+          # ----------------------------------------------
+          
+          group_id = get_value(
+              root,
+              "groupId"
+          )
+          
+          artifact_id = get_value(
+              root,
+              "artifactId"
+          )
+          
+          version = get_value(
+              root,
+              "version"
+          )
+          
+          packaging = get_value(
+              root,
+              "packaging"
+          )
+          
+          # ----------------------------------------------
+          # Maven inheritance
+          # ----------------------------------------------
+          
+          parent = root.find(
+              "m:parent",
+              namespace
+          )
+          
+          if parent is not None:
+          
+              if group_id is None:
+                  group_id = get_value(
+                      parent,
+                      "groupId"
+                  )
+          
+              if version is None:
+                  version = get_value(
+                      parent,
+                      "version"
+                  )
+          
+          # Maven default packaging
+          if packaging is None:
+              packaging = "jar"
+          
+          # ----------------------------------------------
+          # Validate
+          # ----------------------------------------------
+          
+          if not group_id:
+              raise SystemExit(
+                  "ERROR: Could not determine Maven groupId."
+              )
+          
+          if not artifact_id:
+              raise SystemExit(
+                  "ERROR: Could not determine Maven artifactId."
+              )
+          
+          if not version:
+              raise SystemExit(
+                  "ERROR: Could not determine Maven version."
+              )
+          
+          # ----------------------------------------------
+          # Display
+          # ----------------------------------------------
+          
+          print()
+          print("Original Maven project")
+          print("----------------------")
+          print(f"Group ID:    {group_id}")
+          print(f"Artifact ID: {artifact_id}")
+          print(f"Version:     {version}")
+          print(f"Packaging:   {packaging}")
+          print()
+          
+          # ----------------------------------------------
+          # Export to GitHub Actions
+          # ----------------------------------------------
+          
+          with open(
+              os.environ["GITHUB_ENV"],
+              "a"
+          ) as env:
+          
+              env.write(
+                  f"MAVEN_GROUP_ID={group_id}\n"
+              )
+          
+              env.write(
+                  f"MAVEN_ROOT_ARTIFACT_ID={artifact_id}\n"
+              )
+          
+              env.write(
+                  f"MAVEN_VERSION={version}\n"
+              )
+          
+              env.write(
+                  f"MAVEN_PACKAGING={packaging}\n"
+              )
+          PY
 
       # ==================================================
       # Create branch suffix
       #
+      # Examples:
+      #
       # main
       # develop
       # alpha
-      #
       # feature/foo -> feature-foo
+      # bugfix/login -> bugfix-login
       # ==================================================
       - name: Create branch suffix
         shell: bash
         run: |
+          set -euo pipefail
+          
           BRANCH="${{ inputs.source_branch }}"
           
           BRANCH_SUFFIX=$(printf '%s' "$BRANCH" \
@@ -135,13 +274,17 @@ jobs:
             | sed 's/[.-]*$//')
           
           if [ -z "$BRANCH_SUFFIX" ]; then
-            echo "Invalid branch name for Maven artifactId"
+            echo "ERROR: Invalid branch name:"
+            echo "$BRANCH"
             exit 1
           fi
           
           echo "BRANCH_SUFFIX=$BRANCH_SUFFIX" >> "$GITHUB_ENV"
           
-          echo "Branch suffix: $BRANCH_SUFFIX"
+          echo
+          echo "Branch suffix:"
+          echo "$BRANCH_SUFFIX"
+          echo
 
       # ==================================================
       # Create temporary Maven workspace
@@ -151,7 +294,11 @@ jobs:
       - name: Create temporary Maven workspace
         shell: bash
         run: |
+          set -euo pipefail
+          
           BUILD_DIR="$RUNNER_TEMP/maven-build"
+          
+          rm -rf "$BUILD_DIR"
           
           mkdir -p "$BUILD_DIR"
           
@@ -162,17 +309,25 @@ jobs:
           
           echo "BUILD_DIR=$BUILD_DIR" >> "$GITHUB_ENV"
           
-          echo "Temporary workspace:"
+          echo
+          echo "Temporary Maven workspace:"
           echo "$BUILD_DIR"
+          echo
+          
+          echo "Workspace contents:"
+          find "$BUILD_DIR" \
+            -maxdepth 2 \
+            -type f \
+            | sort
 
       # ==================================================
-      # Transform multi-module Maven reactor
+      # Create branch-specific Maven reactor
       #
       # Example:
       #
-      # thales  -> thales-develop
-      # common  -> common-develop
-      # api     -> api-develop
+      # thales -> thales-develop
+      # common -> common-develop
+      # api    -> api-develop
       #
       # Parent and internal dependency references are
       # updated as well.
@@ -180,6 +335,8 @@ jobs:
       - name: Create branch-specific Maven reactor
         shell: bash
         run: |
+          set -euo pipefail
+          
           cd "$BUILD_DIR"
           
           python3 <<'PY'
@@ -187,22 +344,43 @@ jobs:
           import xml.etree.ElementTree as ET
           from pathlib import Path
           
-          BUILD_DIR = Path(os.environ["BUILD_DIR"])
-          SUFFIX = os.environ["BRANCH_SUFFIX"]
+          BUILD_DIR = Path(
+              os.environ["BUILD_DIR"]
+          )
           
-          NS = "http://maven.apache.org/POM/4.0.0"
+          SUFFIX = os.environ[
+              "BRANCH_SUFFIX"
+          ]
+          
+          NS = (
+              "http://maven.apache.org/POM/4.0.0"
+          )
+          
           PREFIX = "{" + NS + "}"
           
-          ET.register_namespace("", NS)
+          ET.register_namespace(
+              "",
+              NS
+          )
           
           def tag(name):
               return PREFIX + name
           
           def child(element, name):
-              return element.find(tag(name))
+              return element.find(
+                  tag(name)
+              )
+          
+          def children(element, name):
+              return element.findall(
+                  tag(name)
+              )
           
           def text(element, name):
-              node = child(element, name)
+              node = child(
+                  element,
+                  name
+              )
           
               if node is None:
                   return None
@@ -212,31 +390,39 @@ jobs:
           
               return node.text.strip()
           
-          # ------------------------------------------------
+          # ==================================================
           # Find Maven POMs
-          # ------------------------------------------------
-          pom_files = sorted(BUILD_DIR.rglob("pom.xml"))
+          # ==================================================
+          
+          pom_files = sorted(
+              BUILD_DIR.rglob("pom.xml")
+          )
           
           if not pom_files:
-              raise RuntimeError("No pom.xml files found")
+              raise RuntimeError(
+                  "No pom.xml files found."
+              )
           
           print()
           print("Found Maven POM files:")
+          print()
           
           for pom in pom_files:
               print(
                   f"  {pom.relative_to(BUILD_DIR)}"
               )
           
-          # ------------------------------------------------
+          # ==================================================
           # Discover Maven projects
-          # ------------------------------------------------
+          # ==================================================
+          
           projects = {}
           
           for pom in pom_files:
           
               try:
                   tree = ET.parse(pom)
+          
               except ET.ParseError as error:
                   raise RuntimeError(
                       f"Invalid XML in {pom}: {error}"
@@ -271,6 +457,7 @@ jobs:
               parent_version = None
           
               if parent is not None:
+          
                   parent_group_id = text(
                       parent,
                       "groupId"
@@ -294,11 +481,13 @@ jobs:
                   "pom": pom
               }
           
-          # ------------------------------------------------
+          # ==================================================
           # Display reactor
-          # ------------------------------------------------
+          # ==================================================
+          
           print()
           print("Maven reactor:")
+          print()
           
           for artifact_id, project in projects.items():
           
@@ -316,25 +505,33 @@ jobs:
                   f"{project['version']}"
               )
           
-          # ------------------------------------------------
+          # ==================================================
           # Create artifactId mapping
-          # ------------------------------------------------
+          # ==================================================
+          
           artifact_mapping = {
-              artifact_id: f"{artifact_id}-{SUFFIX}"
+              artifact_id:
+                  f"{artifact_id}-{SUFFIX}"
               for artifact_id in projects
           }
           
-          # ------------------------------------------------
+          # ==================================================
           # Determine whether dependency is internal
-          # ------------------------------------------------
-          def is_internal_dependency(dependency):
+          # ==================================================
+          
+          def is_internal_dependency(
+              dependency
+          ):
           
               dependency_artifact = text(
                   dependency,
                   "artifactId"
               )
           
-              if dependency_artifact not in artifact_mapping:
+              if (
+                  dependency_artifact
+                  not in artifact_mapping
+              ):
                   return False
           
               dependency_group = text(
@@ -346,24 +543,29 @@ jobs:
                   dependency_artifact
               ]["groupId"]
           
+              # Explicit group ID
               if dependency_group and reactor_group:
                   return (
                       dependency_group
                       == reactor_group
                   )
           
+              # Maven inherited group ID
               return True
           
-          # ------------------------------------------------
+          # ==================================================
           # Transform POMs
-          # ------------------------------------------------
+          # ==================================================
+          
           for pom in pom_files:
           
               tree = ET.parse(pom)
               root = tree.getroot()
           
-              relative_pom = pom.relative_to(
-                  BUILD_DIR
+              relative_pom = (
+                  pom.relative_to(
+                      BUILD_DIR
+                  )
               )
           
               original_artifact_id = text(
@@ -371,9 +573,10 @@ jobs:
                   "artifactId"
               )
           
-              # --------------------------------------------
+              # ----------------------------------------------
               # Project artifactId
-              # --------------------------------------------
+              # ----------------------------------------------
+          
               artifact_node = child(
                   root,
                   "artifactId"
@@ -403,9 +606,10 @@ jobs:
                       f"{new_artifact_id}"
                   )
           
-              # --------------------------------------------
+              # ----------------------------------------------
               # Parent artifactId
-              # --------------------------------------------
+              # ----------------------------------------------
+          
               parent = child(
                   root,
                   "parent"
@@ -442,9 +646,10 @@ jobs:
                           f"{artifact_mapping[parent_artifact_id]}"
                       )
           
-              # --------------------------------------------
+              # ----------------------------------------------
               # Normal dependencies
-              # --------------------------------------------
+              # ----------------------------------------------
+          
               dependencies = child(
                   root,
                   "dependencies"
@@ -452,8 +657,9 @@ jobs:
           
               if dependencies is not None:
           
-                  for dependency in dependencies.findall(
-                      tag("dependency")
+                  for dependency in children(
+                      dependencies,
+                      "dependency"
                   ):
           
                       dependency_artifact_id = text(
@@ -470,6 +676,9 @@ jobs:
                           dependency,
                           "artifactId"
                       )
+          
+                      if dependency_artifact_node is None:
+                          continue
           
                       new_artifact_id = (
                           artifact_mapping[
@@ -489,9 +698,10 @@ jobs:
                           f"{new_artifact_id}"
                       )
           
-              # --------------------------------------------
+              # ----------------------------------------------
               # dependencyManagement
-              # --------------------------------------------
+              # ----------------------------------------------
+          
               dependency_management = child(
                   root,
                   "dependencyManagement"
@@ -506,10 +716,9 @@ jobs:
           
                   if managed_dependencies is not None:
           
-                      for dependency in (
-                          managed_dependencies.findall(
-                              tag("dependency")
-                          )
+                      for dependency in children(
+                          managed_dependencies,
+                          "dependency"
                       ):
           
                           dependency_artifact_id = text(
@@ -526,6 +735,9 @@ jobs:
                               dependency,
                               "artifactId"
                           )
+          
+                          if dependency_artifact_node is None:
+                              continue
           
                           new_artifact_id = (
                               artifact_mapping[
@@ -545,9 +757,10 @@ jobs:
                               f"{new_artifact_id}"
                           )
           
-              # --------------------------------------------
+              # ----------------------------------------------
               # Save temporary POM
-              # --------------------------------------------
+              # ----------------------------------------------
+          
               tree.write(
                   pom,
                   encoding="UTF-8",
@@ -567,27 +780,89 @@ jobs:
       - name: Verify source repository is unchanged
         shell: bash
         run: |
+          set -euo pipefail
+          
           cd "$GITHUB_WORKSPACE"
           
           echo "Git status:"
           git status --short
           
           if [ -n "$(git status --short)" ]; then
+            echo
             echo "ERROR: Source repository was modified."
             exit 1
           fi
           
+          echo
           echo "Source repository is unchanged."
 
       # ==================================================
-      # Verify temporary coordinates
+      # Configure Maven GitHub Packages authentication
+      #
+      # This happens BEFORE any Maven command that could
+      # need to resolve a private parent/dependency.
+      # ==================================================
+      - name: Configure Maven GitHub Packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          mkdir -p "$HOME/.m2"
+          
+          cat > "$HOME/.m2/settings.xml" <<EOF
+          <settings>
+            <servers>
+              <server>
+                <id>github</id>
+                <username>${SOURCE_OWNER}</username>
+                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+          
+          echo "Maven GitHub Packages authentication configured."
+
+      # ==================================================
+      # Verify transformed Maven reactor
       # ==================================================
       - name: Verify transformed Maven reactor
         shell: bash
         run: |
+          set -euo pipefail
+          
           cd "$BUILD_DIR"
           
-          echo "Root Maven coordinate:"
+          echo
+          echo "=========================================="
+          echo "Transformed Maven root project"
+          echo "=========================================="
+          echo
+          
+          echo "POM:"
+          echo "$BUILD_DIR/pom.xml"
+          
+          echo
+          echo "Expected root artifact:"
+          echo "${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}"
+          
+          echo
+          echo "Maven coordinate:"
+          
+          mvn \
+            help:evaluate \
+            -Dexpression=project.groupId \
+            -DforceStdout
+          
+          mvn \
+            help:evaluate \
+            -Dexpression=project.artifactId \
+            -DforceStdout
+          
+          mvn \
+            help:evaluate \
+            -Dexpression=project.version \
+            -DforceStdout
           
           ROOT_GROUP_ID=$(mvn \
             help:evaluate \
@@ -607,39 +882,38 @@ jobs:
             -q \
             -DforceStdout)
           
+          ROOT_PACKAGING=$(mvn \
+            help:evaluate \
+            -Dexpression=project.packaging \
+            -q \
+            -DforceStdout)
+          
           ROOT_COORDINATE="${ROOT_GROUP_ID}:${ROOT_ARTIFACT_ID}:${ROOT_VERSION}"
           
           echo
+          echo "Root coordinate:"
           echo "$ROOT_COORDINATE"
+          
           echo
+          echo "Root packaging:"
+          echo "$ROOT_PACKAGING"
           
-          echo "Expected:"
-          echo "${MAVEN_GROUP_ID}:${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}:${MAVEN_VERSION}"
+          EXPECTED_ARTIFACT_ID="${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}"
           
-          if [ "$ROOT_ARTIFACT_ID" != "${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}" ]; then
+          echo
+          echo "Expected artifactId:"
+          echo "$EXPECTED_ARTIFACT_ID"
+          
+          if [ "$ROOT_ARTIFACT_ID" != "$EXPECTED_ARTIFACT_ID" ]; then
+            echo
             echo "ERROR: Root artifactId was not transformed correctly."
+            echo "Expected: $EXPECTED_ARTIFACT_ID"
+            echo "Actual:   $ROOT_ARTIFACT_ID"
             exit 1
           fi
-
-      # ==================================================
-      # Configure Maven GitHub Packages authentication
-      # ==================================================
-      - name: Configure Maven GitHub Packages
-        shell: bash
-        run: |
-          mkdir -p "$HOME/.m2"
           
-          cat > "$HOME/.m2/settings.xml" <<EOF
-          <settings>
-            <servers>
-              <server>
-                <id>github</id>
-                <username>${SOURCE_OWNER}</username>
-                <password>${{ secrets.SOURCE_REPO_TOKEN }}</password>
-              </server>
-            </servers>
-          </settings>
-          EOF
+          echo
+          echo "Maven reactor verification successful."
 
       # ==================================================
       # Build and publish complete Maven reactor
@@ -647,11 +921,42 @@ jobs:
       - name: Build and publish Maven packages
         shell: bash
         run: |
+          set -euo pipefail
+          
           cd "$BUILD_DIR"
+          
+          echo
+          echo "=========================================="
+          echo "Building Maven reactor"
+          echo "=========================================="
+          echo
           
           mvn clean deploy \
             -DskipTests \
             -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/${SOURCE_REPOSITORY}
+
+      # ==================================================
+      # Display published artifacts
+      # ==================================================
+      - name: Show generated Maven artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          
+          cd "$BUILD_DIR"
+          
+          echo
+          echo "Generated Maven artifacts:"
+          echo
+          
+          find . \
+            -type f \
+            \( \
+              -name "*.jar" \
+              -o -name "*.pom" \
+            \) \
+            -not -path "*/target/maven-status/*" \
+            | sort
 
       # ==================================================
       # Build summary
@@ -659,6 +964,8 @@ jobs:
       - name: Build summary
         shell: bash
         run: |
+          set -euo pipefail
+          
           PACKAGE_URL="https://github.com/${SOURCE_REPOSITORY}/packages"
           
           ROOT_COORDINATE="${MAVEN_GROUP_ID}:${MAVEN_ROOT_ARTIFACT_ID}-${BRANCH_SUFFIX}:${MAVEN_VERSION}"
@@ -697,9 +1004,13 @@ jobs:
           artifactId -> artifactId-${BRANCH_SUFFIX}
           \`\`\`
           
-          **Workflow:** \`${{ github.run_number }}\`
+          ### Workflow
           
-          **Commit:** \`${{ github.sha }}\`
+          | Property | Value |
+          |---|---|
+          | Workflow | \`${{ github.workflow }}\` |
+          | Run | \`${{ github.run_number }}\` |
+          | Commit | \`${{ github.sha }}\` |
+          | Status | \`${{ job.status }}\` |
           
-          **Status:** \`${{ job.status }}\`
           EOF
